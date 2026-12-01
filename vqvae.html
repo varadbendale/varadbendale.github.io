@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VQ-VAE: Giving Sounds an Identity | Varad Bendale</title>
+<meta name="description" content="How a VQ-VAE compresses sound into a small codebook: distances, training the codebook, top-k for boundary cases, vocabulary expansion and PCA visualisation.">
+<style>
+*{box-sizing:border-box}
+html{background:#fff}
+body{margin:0;background:#fff;color:#000;font:18px/1.7 Georgia,"Times New Roman",serif}
+main{max-width:700px;margin:0 auto;padding:32px 22px 96px}
+nav{display:flex;gap:1.25rem;padding:.7rem 0;margin:0 0 2rem;border-bottom:1px solid #000;font-family:system-ui,sans-serif;font-size:.95rem}
+nav a{text-decoration:none}
+nav a:hover{text-decoration:underline;background:#fff;color:#000}
+h1{font-size:2.4rem;line-height:1.15;margin:0 0 .4em;letter-spacing:-.01em}
+h2{font-size:1.5rem;line-height:1.25;margin:2.6em 0 .6em;padding-top:.9em;border-top:1px solid #000}
+p,ul,ol{margin:0 0 1.1em}
+li{margin-bottom:.4em}
+a{color:#000;text-decoration:underline;text-underline-offset:3px}
+a:hover{background:#000;color:#fff}
+code{font:.85em ui-monospace,Menlo,Consolas,monospace;border:1px solid #000;padding:.05em .3em}
+pre{border:1px solid #000;border-left:4px solid #000;padding:14px 16px;overflow-x:auto;margin:0 0 1.3em;font:14px/1.55 ui-monospace,Menlo,Consolas,monospace}
+pre code{border:0;padding:0;font-size:inherit}
+.aside{border-left:3px solid #000;padding-left:14px}
+.aside h3{font-size:1.05rem;margin:0 0 .5em}
+.back{margin-top:3rem}
+footer{margin-top:1rem;font-size:.85rem}
+</style></head><body><main>
+<nav>
+  <a href="index.html">Home</a>
+  <a href="blog.html">Blog</a>
+  <a href="documentation.html">Documentation</a>
+</nav>
+
+<h1>VQ-VAE: Giving Sounds an Identity</h1>
+<p>Right now we have AI models that we can train on audio and video. The real issue is the huge amount of data to compute. On top of that, noisy data bends our predictions like hell and makes the model hallucinate. What if the model could compress all that data to a huge extent, and maybe classify it as well?</p>
+
+<h2>The idea</h2>
+<p>The VQ-VAE is an engineering marvel built to catch the closest sound part, or in other words, to identify which sound is being used. The CNN first compresses the sound into values. Then the VQ-VAE gives those values an identity.</p>
+<p>It works like this. We start with a few random vectors. Together they are called the <strong>codebook</strong>, or in simpler words, the parameters we will use to identify sounds. For the sound we have right now, we look at which codebook vectors are near it. We measure the distance between the current sound and every codebook point, and the nearest one becomes its identity.</p>
+
+<h2>Training the codebook</h2>
+<p>Take a large amount of audio, convert it into frequencies, and plot the results on a graph. The sounds that are used many times form clusters. Now we have the clusters ready and the codebook ready, but the codebook is still random. So we train it: every codebook vector moves a little towards the average of the cluster it won.</p>
+
+<div class="aside">
+<h3>Why not just use the average directly?</h3>
+<p>Let's address the elephant in the room. If we are moving random points towards the average anyway, why not take the average itself as the codebook point? It is the mathematically best point. But we do not know if it lies at a point where real data exists. There may be no data over there at all. The average of everything can be something extremely jumbled up. So we start with random points and move them towards the average. We get the best of both worlds: the points stay realistic, and they do not get lost, because they stay close to the average.</p>
+</div>
+
+<h2>Edge cases: the boundary</h2>
+<p>What if a sound sits on the boundary between codebook vectors? For this, a new function looks at the <strong>top k</strong> codebook vectors closest to the sound vector, and checks how dominant each one is. If one dominates, the sound is assigned to that code word. If none does, the function keeps a count of how often that situation comes up.</p>
+
+<h2>Vocabulary expansion</h2>
+<p>A good modification: use distance when counting. If a boundary vector is close to a vector whose count has already started, we add to that count instead of starting a new one. It is like a domain of parameters for that vector. If there is no such vector, we start a new count. Once a count is high enough, the vector is added to the codebook as a new entry. This is how the vocabulary expands, and each huge sound we get gets a token.</p>
+
+<h2>RVQ</h2>
+<p>RVQ (residual vector quantisation) is simply the difference between the sound's embedding and its codebook vector after training. It can be used for the boundary problem too. Right now I do not feel it contributes to the new vocabulary as much as top-k does, so it is not used in the main flow. But it could be used, or at least it is a good alternative.</p>
+
+<h2>Visualisation</h2>
+<p>We are compressing the entire thing from 1024 magnitudes down to 32 magnitudes, but there is still no way to look at 32 dimensions. The best way is PCA, which finds the best 2D view of the codebook so it can be plotted on a graph.</p>
+
+<h2>Code</h2>
+<p>Have a look at the code, and give it a shot. Training is the harder part, so I have not done it yet. I intend to do it as soon as possible and optimise it as much as I can, because the whole of AI depends on architectures like this, systems that work behind the scenes.</p>
+<p>How the code maps to the ideas above:</p>
+<ul>
+<li><code>closest_term</code> finds the nearest codebook vector for each embedding using <code>torch.cdist</code>.</li>
+<li><code>training</code> runs 50 rounds. In each, every embedding votes for its nearest code word, and that code word moves 1% towards the average of its votes (<code>0.99 * old + 0.01 * average</code>). Every 10 rounds it calls <code>new_vocab</code>.</li>
+<li><code>new_vocab</code> takes the 3 nearest code words and weights them by inverse distance. If the nearest one holds less than half of the weight, there is no dominant code word, so it blends the three into a new vector. If an existing code word is within 0.3 of that blend, it counts there. Otherwise it counts the combination, and at 30 it appends the blend to the codebook.</li>
+<li><code>rvq</code> returns the embeddings minus their nearest code words.</li>
+<li><code>visualize</code> plots the codebook in 2D with PCA.</li>
+</ul>
+<pre><code>from sklearn.decomposition import PCA
+import torch.nn as nn
+
+class VQVAE(nn.Module):
+    def __init__(self, input_paramters_size, output_paramters_size):
+        super().__init__()
+        self.input_paramters_size = input_paramters_size
+        self.output_paramters_size = output_paramters_size
+        self.codebook = nn.Parameter(torch.randn(512, self.input_paramters_size))
+        self.magnitudes = []
+        self.embeddings = []
+
+    def encoder(self):
+        layer1 = CNN(num_of_things_for_mult=3, num_of_things=(self.input_paramters_size - self.output_paramters_size) / 2)
+        layer2 = CNN(num_of_things_for_mult=3, num_of_things=self.output_paramters_size)
+        self.embeddings = []
+        for i in range(len(self.magnitudes)):
+            x = layer1.encoder(self.magnitudes[i])
+            x = layer2.encoder(x)
+            self.embeddings.append(x.flatten())
+
+    def visualize(self):
+        pca = PCA(n_components=2)
+        codebook_2d = pca.fit_transform(self.codebook.detach().numpy())
+        plt.scatter(codebook_2d[:, 0], codebook_2d[:, 1])
+        plt.show()
+
+    def closest_term(self, embeds):
+        if isinstance(embeds, list):
+            embeds = torch.stack(embeds)
+        distances = torch.cdist(embeds, self.codebook)
+        nearest_index = torch.argmin(distances, dim=1)
+        nearest_term = self.codebook[nearest_index]
+        return nearest_index, nearest_term
+
+    def training(self):
+        info = {}
+        for k in range(50):
+            if k &gt; 0 and k % 10 == 0:
+                self.new_vocab(self.embeddings, self.codebook)
+            details = {}
+
+            for i in range(len(self.embeddings)):
+                nearest_index, codeword = self.closest_term(self.embeddings[i])
+                ind = nearest_index.item()
+                details.setdefault(ind, []).append(self.embeddings[i])
+
+            with torch.no_grad():
+                for ind in details:
+                    average = torch.stack(details[ind]).mean(dim=0)
+                    self.codebook[ind] = 0.99 * self.codebook[ind] + 0.01 * average
+                    info[ind] = {"embeddings": details[ind], "codeword": self.codebook[ind]}
+        return info
+
+    def new_vocab(self, embeddings, codebook):
+        embeddings = torch.stack(embeddings) if isinstance(embeddings, list) else embeddings
+        distances = torch.cdist(embeddings, self.codebook)
+        topk = torch.topk(distances, k=3, largest=False)
+        codewords = self.codebook[topk.indices]
+        weights = 1 / (topk.values + 1e-8)
+        weights = weights / weights.sum(dim=1, keepdim=True)
+        count = {}
+        for i in range(len(embeddings)):
+            info = (weights[i], codewords[i])
+            current_ind = tuple(topk.indices[i].tolist())
+            if info[0][0] &lt; 0.5:
+                new_vector = info[1][0]*info[0][0] + info[1][1]*info[0][1] + info[1][2]*info[0][2]
+                if len(self.codebook) &gt; 0:
+                    distances = torch.cdist(new_vector.unsqueeze(0), self.codebook)
+                    if distances.min() &lt; 0.3:
+                        nearest_index = torch.argmin(distances, dim=1).item()
+                        count[nearest_index] = count.get(nearest_index, 0) + 1
+                        continue
+                if current_ind not in count:
+                    count[current_ind] = 0
+                else:
+                    count[current_ind] = count.get(current_ind, 0) + 1
+                if count[current_ind] == 30:
+                    new_vector = info[1][0]*info[0][0] + info[1][1]*info[0][1] + info[1][2]*info[0][2]
+                    self.codebook = nn.Parameter(torch.cat([self.codebook, new_vector.unsqueeze(0)], dim=0))
+
+    def rvq(self):
+        embeddings_tensor = torch.stack(self.embeddings)
+        nearest_index, nearest_terms = self.closest_term(embeddings_tensor)
+        rvq = embeddings_tensor - nearest_terms
+        return rvq
+
+    def get_vocabulary(self):
+        info = self.training()
+        token_ids = list(info.keys())
+        return torch.tensor(token_ids)
+
+    def get_vocab_size(self):
+        return len(self.codebook)
+
+    def mag_creation(self, sd):
+        self.sd = sd
+        self.magnitudes = []
+        for sound in self.sd:
+            mag_create = Speech_to_mag()
+            mag_create.speech_to_mags(sound)
+            self.magnitudes.append(mag_create.spectogram())
+
+    def get_tokens(self, sounds):
+        self.sounds = sounds
+        self.mag_creation(self.sounds)
+        self.encoder()
+        distances = torch.cdist(torch.stack(self.embeddings), self.codebook)
+        token_ids = torch.argmin(distances, dim=1)
+        return token_ids
+
+    def decoder(self, tokens):
+        temp = []
+        for token in tokens:
+            temp.append(self.codebook[token])
+        return temp</code></pre>
+
+<p class="back"><a href="blog.html">&larr; All posts</a></p>
+<footer>&copy; 2026 Varad Bendale</footer>
+</main></body></html>

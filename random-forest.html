@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Decision Tree and Random Forest in C++</title>
+<style>
+body{margin:0;padding:32px 20px 60px;font:18px/1.75 Georgia,"Times New Roman",serif;color:#222;background:#fff}
+main{max-width:720px;margin:0 auto}
+p{margin:0 0 18px}
+code,pre{font-family:Consolas,Menlo,monospace;font-size:15px}
+code{background:#f2f2f2;padding:1px 5px;border-radius:3px}
+pre{background:#f6f6f6;padding:14px 16px;overflow-x:auto;line-height:1.5;margin:0 0 18px;border-radius:4px}
+
+.sitebar{display:flex;gap:1.25rem;padding:.7rem 16px;background:#fff;border-bottom:1px solid #000;font:.95rem system-ui,sans-serif}
+.sitebar a{color:#000;text-decoration:none;padding:0}
+.sitebar a:hover{text-decoration:underline;background:none}
+.sitebar{padding-left:0;padding-right:0;margin-bottom:1.5rem}
+</style>
+</head>
+<body>
+<main>
+<header class="sitebar"><a href="index.html">Home</a><a href="blog.html">Blog</a><a href="documentation.html">Documentation</a></header>
+<p>Here we are going to build a decision tree algorithm from scratch in C++. First, let me explain how decision trees work.</p>
+<p>Given a dataset, we look at a measure known as Gini impurity, which tells us how well the parameter under consideration divides the data. It is given by:</p>
+<pre>Gini impurity = 1 - (probability of yes)^2 - (probability of no)^2</pre>
+<p>We subtract both squared probabilities from 1 for normalisation. The lower the Gini impurity, the better. If we took only the squares of the probabilities, it would be harder to tell how much is correct and how much is not. We then normalise again across the two parts into which we split the data, using a weighted average based on the number of rows in each part. With this understood, let's move forward.</p>
+
+<p>Before going further, here is how I process the data. Suppose the data looks like this:</p>
+<pre>col-1   col-2   col-3   col-4   target</pre>
+<p>First, we store the initial positions of all the data points before any sorting, because we don't want to repeat the sorting process again and again. Along with each position we keep the actual data value it represents, followed by the target for that data point.</p>
+<p>We then sort the whole dataset, so that we can properly identify which values are greater and which are smaller. We also store all the unique targets in a global vector, which is used everywhere. Why not just use a set? This is a personal preference: I don't like iterators, and a set can only be traversed with them, as it does not support index-based iteration. So I collect the targets in a set and then transfer them to a vector.</p>
+<p>The best way to prepare the dataset is to rotate it by 90 degrees, then sort it and operate on it.</p>
+
+<p>In the main decision tree function, we create two tree data structures. One stores the thresholds, meaning the values to check for the best Gini impurity. The other stores the index of the column to look at to find that best input. From here we call the function <code>rec</code> (short for recursion), which is mainly responsible for calling all the functions that produce the results and for building the entire tree through recursion.</p>
+
+<p>From <code>rec</code>, the perfect variable function is called, so let me explain it and then come back. It prepares all the data for the next steps. There are two main items: <code>pr</code>, the main variable, and its corresponding target variable. The function takes the midpoint of each pair of neighbouring values and stores it. This acts as the criterion (higher than this goes one way, lower goes the other), and its index or position is stored as well.</p>
+<p>While adding numbers to <code>pr</code>, we also check whether a value has already been used earlier in the tree. Using the same one again and again could make the tree useless, so we keep a condition for it.</p>
+<p>We then call the function that calculates the Gini impurity, get the correct impurity, and return all the required information:</p>
+<pre>gini_impurity
+num
+variable_pos       position of the column
+thresh_data_loc    position of the number within the column
+gini_left
+gini_right</pre>
+
+<p>Here we go through all the rows and all the columns, checking every Gini value to find the best fit. This brings us to the core of the process, the get perfect function. With the column ready, we go one by one through the stored midpoint positions, count the targets up to each threshold, and find which threshold gives the best Gini impurity. As we iterate through the column, all the targets are initially in the right part and none are in the left. As the position shifts one step at a time, the count on the left increases and the count on the right decreases.</p>
+
+<p>Having discussed Gini impurity, let's build it. The function <code>gini_impurity_subtree</code> checks the Gini impurity of each subtree. The left and right parts need to be computed separately, which is what this function does. It stores five things:</p>
+<pre>Gini impurity
+Left tree Gini
+Right tree Gini
+Largest left tree number
+Largest right tree number</pre>
+<p>We use a buffer here because this function is called an enormous number of times, and repeatedly allocating and freeing a vector takes a lot of time. For optimisation, we make the buffer a global variable. There are almost 15 such buffers. For this function, we create a five-element vector and reuse it in every iteration.</p>
+<p>We place almost all the variables in buffers and declare them <code>thread_local</code> to avoid race conditions. Only the target vector remains a normal global variable, since it is used just for reference and is never changed afterwards.</p>
+
+<p>After all of this, we have everything we need about the perfect variable in the dataset, the one giving the lowest Gini impurity. Let's return to <code>rec</code>, since I broke the flow to explain the functions called within it.</p>
+<p>The next function used is new dataset. We have split the data, and now we need the split data to work with again. We go into the recursion, and because the dataset is sorted, splitting works perfectly. We pass in the upper data and the lower data, and the tree continues to grow. The recursion carries on in this way.</p>
+
+<p>There is also a function whose job is to make the final pass through the tree and return the answer. Whatever answer comes out of the tree, it gives it to us; that is its only job. There is one fixed rule here: if the input value is greater than the tree value, we go left, and otherwise we go right.</p>
+
+<p>Then there is the <code>leaf</code> function, which completes the tree by adding the leaves and declaring them as leaves, deciding when to stop during iteration. It works as a safety net. Earlier, <code>rec</code> only did its own work and <code>leaf</code> handled all the leaf creation, but this kept failing. <code>rec</code> has a few conditions where it simply returns, for example when the Gini value is low, but a leaf node is still needed there to record the majority. <code>leaf</code> was failing at exactly this point, so it was better to move these conditions into <code>rec</code>. Now <code>rec</code> handles and defines all the leaves, and <code>leaf</code> is kept only to catch anything that is missed.</p>
+
+<p>An earlier version of the code had a bug where it kept recursing again and again. The reason was that I was only checking the hashmap, which did not prevent infinite recursion. For example, imagine <code>5 -&gt; (3, 7)</code> and <code>3 -&gt; (2, 5)</code>: this loops forever. One option was to track the level of the tree, but that breaks. Another was to remove the tree value from the hashmap directly, but that causes problems when backtracking, because we can no longer find it. The better solution was to add flags to these nodes. So a new lookup structure was added, keyed on the node itself, because the same number can occur more than once while the entry is meant for one particular tree node. This needed a set, because <code>unordered_map</code> does not support custom data structures without a custom hash function.</p>
+
+<p>That covers decision trees, so let's move on to random forest. The first thing we do is randomly select the rows and columns to be considered for each tree. Duplicate rows are allowed, as they help the forest arrive at a better answer. The number of columns is chosen within a range from the square root of the total number of columns up to the total number of columns. Choosing too few could give us a very poor tree, so we keep these limits.</p>
+
+<p>One of the most painful mistakes I made is worth mentioning. In the <code>leaf</code> function, I thought the two flags, left status and right status, were extremely important because they are needed later to find answers, and so had to be far more precise. My worry was that if a leaf had been created with a stump on the right or left, marking that stump as a leaf might break things badly and the tree would never continue. I had imagined it wrongly. Here is how the flow goes, using an example:</p>
+<pre>leaf_info = {
+    5.0 → { left answer: 0.3,  right answer: 0.7 }
+    3.2 → { left answer: 0.1,  right answer: 0.9 }
+}
+
+    [5.0]                    [5.0]
+   /     \        -&gt;        /     \
+ null    null            [0.3]   [0.7]</pre>
+<p>We have just split a stump. At this point its children are leaves from the program's perspective, as it doesn't know whether the tree goes further, so we need to stop here and declare them as leaves.</p>
+<p>This is the scenario where we don't treat them as leaves:</p>
+<pre>     [5.0]
+    /     \
+ [3.0]   [0.7]
+             \
+            [0.7]
+                \
+               [0.7]</pre>
+<p>It continues indefinitely, because we never break out of the loop. With the help of the set, we keep track of what has already been used, which stops both the earlier infinite recursion and this kind. The flags are only there to break out of a part that would otherwise keep running. Since we already have the trees we are working from as a reference, this does not matter much. I thought I would share it, as it was a major roadblock.</p>
+</main>
+</body>
+</html>

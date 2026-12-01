@@ -1,0 +1,352 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Deletion of B+ Trees: The Saga | Varad Bendale</title>
+<meta name="description" content="How deletion works in a page-based B+ tree written in C: borrowing, merging, representatives and the chain reaction up the tree.">
+<style>
+:root{--bg:#fff;--fg:#000}
+*{box-sizing:border-box}
+html{background:#fff}
+body{margin:0;background:#fff;color:#000;font:18px/1.7 Georgia,"Times New Roman",serif}
+main{max-width:700px;margin:0 auto;padding:32px 22px 96px}
+nav{display:flex;gap:1.25rem;padding:.7rem 0;margin:0 0 2rem;border-bottom:1px solid #000;font-family:system-ui,sans-serif;font-size:.95rem}
+nav a{text-decoration:none}
+nav a:hover{text-decoration:underline;background:#fff;color:#000}
+
+h1{font-size:2.4rem;line-height:1.15;margin:0 0 .4em;letter-spacing:-.01em}
+h2{font-size:1.5rem;line-height:1.25;margin:2.6em 0 .6em;padding-top:.9em;border-top:1px solid #000}
+h2.edge{border-top:3px solid #000}
+h3{font-size:1.1rem;line-height:1.3;margin:1.6em 0 .5em}
+.sub{margin:0 0 2.4em}
+p,ul,ol{margin:0 0 1.1em}
+li{margin-bottom:.4em}
+a{color:#000;text-decoration:underline;text-underline-offset:3px}
+a:hover{background:#000;color:#fff}
+code{font:.85em ui-monospace,Menlo,Consolas,monospace;background:#fff;border:1px solid #000;padding:.05em .3em}
+pre{background:#fff;border:1px solid #000;border-left:4px solid #000;padding:14px 16px;overflow-x:auto;margin:0 0 1.3em;font:14px/1.55 ui-monospace,Menlo,Consolas,monospace}
+pre code{border:0;padding:0;font-size:inherit}
+.flow{border-left:3px solid #000;padding-left:14px}
+figure{margin:1.8em 0;padding:16px 8px;border:1px solid #000;text-align:center}
+.stage{overflow-x:auto;padding:6px 6px 0}
+.tree{position:relative;display:inline-block;min-width:100%;text-align:center}
+.tree svg{position:absolute;left:0;top:0;pointer-events:none;overflow:visible;color:#000}
+.box{display:inline-flex;flex-direction:column;align-items:center}
+.kids{display:flex;gap:14px;margin-top:40px;align-items:flex-start}
+.node{display:inline-flex;gap:3px;padding:4px;border:2px solid #000;background:#fff;position:relative;z-index:1}
+.node.path{border-width:4px;padding:2px}
+.node.low{border-style:dashed}
+.node.merge{border-style:double;border-width:5px;padding:1px}
+.key{font:600 14px ui-monospace,Menlo,Consolas,monospace;min-width:26px;height:28px;line-height:26px;padding:0 4px;border:1px solid #000;text-align:center;color:#000}
+.key.del,.key.stale{text-decoration:line-through;border-style:dotted}
+.key.new{background:#000;color:#fff}
+.empty{padding:0 10px;line-height:32px}
+.cap{font:14px/1.4 ui-monospace,Menlo,Consolas,monospace;margin:14px 0 0;min-height:2.8em}
+button{font:inherit;font-size:15px;padding:6px 24px;background:#fff;color:#000;border:2px solid #000;cursor:pointer}
+button:hover{background:#000;color:#fff}
+button:focus-visible{outline:3px solid #000;outline-offset:3px}
+.key-note{font-size:14px;margin:10px 0 0}
+</style></head><body><main>
+<nav>
+  <a href="index.html">Home</a>
+  <a href="blog.html">Blog</a>
+  <a href="documentation.html">Documentation</a>
+</nav>
+
+<h1>Deletion of B+ Trees: The Saga</h1>
+<p>Insertion in a B+ tree is well documented. Deletion is harder, because removing one key can break the balance rules of every node on the path to the root. This post explains how deletion works in a page-based B+ tree written in C. It covers the normal flow, the smaller edge cases, the two directional edge cases (right neighbour and left neighbour), the chain reaction after a merge, and the mistakes that caused bugs.</p>
+
+<h2>Structure</h2>
+<p>The tree sits on top of a pager. The pager stores the raw data. The tree only routes lookups to it.</p>
+<ul>
+<li><strong>Leaf nodes</strong> hold the entries. Each entry is a primary key, plus the file offset and slot number needed to reach the record.</li>
+<li><strong>Internal nodes</strong> hold no data, only keys called <strong>representatives</strong>. Each representative is the smallest key of the child on its right.</li>
+<li>Every leaf has a pointer to the next leaf and to the previous leaf.</li>
+<li>A node holds at most <strong>340</strong> keys.</li>
+</ul>
+<pre><code>              [ 30 | 60 ]                 internal node (representatives)
+             /     |     \
+   [10 20] &lt;-&gt; [30 40 50] &lt;-&gt; [60 70]     leaves (keys + data), linked both ways</code></pre>
+<p>Keys below 30 go to the left child. Keys from 30 to 59 go to the middle child. Keys from 60 up go to the right child.</p>
+<p>Insertion walks down from the root, does a binary search at every node, and pushes each node and position on a <strong>stack</strong>. If the leaf has space, the key is inserted. If not, the node splits and a representative goes up to the parent. If the parent is full, it splits too, and this repeats upward. If the root is full, a new root is created. Deletion uses the same stack.</p>
+
+<h2>The two rules</h2>
+<p>Every deletion bug was one of these two rules breaking.</p>
+<ol>
+<li><strong>Minimum fill.</strong> After a delete, every node (except the root) must be at least half full. Leaves are counted by entries and internal nodes by children. The limit is <code>no_of_data / 2</code> (170) in both cases.</li>
+<li><strong>True representatives.</strong> Every representative must equal the smallest key of the child on its right. If one is wrong, a search can go into the wrong subtree.</li>
+</ol>
+
+<h2>Deletion flow</h2>
+<ol>
+<li><strong>Walk down and record the path.</strong> Push every node and position on the stack. Keep a counter called the <strong>first alarm</strong>. If the key to delete also appears in an ancestor as a representative, store that position.</li>
+<li><strong>Delete from the leaf.</strong> Find the key, remove it, and shift the remaining keys and data by one place.</li>
+<li><strong>Check rule 1.</strong> If the leaf is still at least half full, only the representatives may need a fix, and only if the first alarm was set.</li>
+<li><strong>Borrow.</strong> If the leaf is too small, take one entry from a neighbour, but only if the neighbour stays at least half full.</li>
+<li><strong>Merge.</strong> If the neighbour cannot lend, merge the two leaves. The parent loses one child and one key. <code>termination_child</code> does this by overwriting the removed child's pointer with the next one and shifting the rest.</li>
+<li><strong>Fix the representatives</strong> along the path so rule 2 holds.</li>
+<li><strong>Check the parent.</strong> A merge can leave the parent too small. Then the parent is borrowed into or merged, one level up. This repeats until a parent is valid. A borrow does not change the number of children, so this step is only needed after a merge. See the chain reaction section.</li>
+<li><strong>Check the root.</strong> If the root has only one child, that child becomes the new root and the tree loses one level.</li>
+</ol>
+
+<h3>Helpers for representatives</h3>
+<p><code>min_key_of</code> returns the smallest key under a node. <code>the_correct_representative</code> starts at the leaf's parent and walks up the stack. At each level it rewrites the keys on both sides of the child it came from.</p>
+<pre><code>int min_key_of(internal_node *node) {
+    while (node != NULL &amp;&amp; node-&gt;leaf != true)
+        node = node-&gt;children[0];
+    if (node == NULL || node-&gt;num_of_leaf == 0)
+        return -1;
+    return node-&gt;primary_key[0];
+}
+
+void the_correct_representative(internal_node **stack, int *pos, int depth) {
+    for (int i = depth - 1; i &gt;= 0; i--) {
+        int minimum_key;
+        if (pos[i] &gt; 0 &amp;&amp; pos[i] &lt; stack[i]-&gt;num_of_children) {
+            minimum_key = min_key_of(stack[i]-&gt;children[pos[i]]);
+            if (minimum_key != -1)
+                stack[i]-&gt;primary_key[pos[i] - 1] = minimum_key;
+        }
+        if (pos[i] + 1 &lt; stack[i]-&gt;num_of_children) {
+            minimum_key = min_key_of(stack[i]-&gt;children[pos[i] + 1]);
+            if (minimum_key != -1)
+                stack[i]-&gt;primary_key[pos[i]] = minimum_key;
+        }
+    }
+}</code></pre>
+
+<h3>Validator</h3>
+<p>A validator walks the whole tree and checks that every node is sorted. For internal nodes it also passes down a range (the lowest and highest key allowed by the parents) and checks that every key stays inside it. A normal search does not notice wrong representatives. The validator does. Write it before the delete code.</p>
+
+<h2>Smaller edge cases</h2>
+<ul>
+<li><strong>Key not found.</strong> Nothing is removed. Return the tree unchanged.</li>
+<li><strong>Leaf still valid after delete.</strong> No borrow or merge. Fix representatives only if the first alarm was set.</li>
+<li><strong>Deleted key is also a representative.</strong> The representative in the ancestor must be replaced by the new smallest key of that subtree. This is what the first alarm tracks.</li>
+<li><strong>Empty node during representative fix.</strong> <code>min_key_of</code> returns <code>-1</code>. The caller skips the update, so a stale or empty node never writes a bad key.</li>
+<li><strong>Leaf is the root.</strong> There is no neighbour. Nothing to borrow or merge.</li>
+<li><strong>No sibling under the same parent.</strong> The neighbour may sit under a different parent, so the path to it is different. This is why edge case 1 needs a second stack.</li>
+<li><strong>Removing a first child.</strong> <code>termination_child(node, term)</code> removes <code>children[term]</code> and the key to its left, <code>primary_key[term - 1]</code>. If <code>term</code> is 0 there is no key to the left, so it must remove <code>primary_key[0]</code> instead. This case is common in the chain reaction: a right neighbour under a different parent is always that parent's first child.</li>
+<li><strong>Prev pointers after a merge.</strong> The leaf after the merged leaf must point back to the surviving leaf. Fixing only the next pointers leaves the prev pointers wrong.</li>
+<li><strong>Borrow vs merge at parent level.</strong> A borrow keeps the child count. A merge reduces it by one. Only a merge needs the parent check.</li>
+<li><strong>Root with one child.</strong> The child becomes the root. The old root page is released.</li>
+<li><strong>Freed pages.</strong> When a node is removed by a merge, release its page and free its memory.</li>
+</ul>
+
+<h2 class="edge"> Right neighbour: borrow or merge across parents </h2>
+<p>This is the common case. The leaf is too small and the next leaf is on its right. Borrow from it, or merge with it.</p>
+<p><strong>Two paths.</strong> Two leaves are involved, so there are two root-to-leaf paths. They share the top nodes and split lower down. The second stack is filled by searching from the root again with the next leaf's first key. The search must end at the expected next leaf, so assert that.</p>
+<p><strong>Borrow.</strong> Move the next leaf's first entry to the end of this leaf. Both leaves are valid, but the representative between them is now wrong. Fix both paths in this order:</p>
+<pre><code>the_correct_representative(temp_stack, first_pos, first_counter);
+the_correct_representative(next_temp_stack, second_pos, second_counter);
+the_correct_representative(temp_stack, first_pos, first_counter);</code></pre>
+<p>The first path runs twice on purpose. The second path can overwrite a shared parent with an old value, and the extra pass restores it.</p>
+<p><strong>Merge.</strong> If the next leaf cannot lend:</p>
+<ol>
+<li>Copy its entries into this leaf.</li>
+<li>Point this leaf's next pointer past it, and fix the prev pointer of the leaf after it.</li>
+<li>Remove it from its parent with <code>termination_child</code> and release its page.</li>
+</ol>
+<p>Most representative changes happen on the second path, starting from the node where the two paths meet. The second path also pushes one representative up, because one child and one key were removed.</p>
+<p>A merge removes a child from the parent. That can break rule 1 one level up, and that starts the chain reaction.</p>
+
+<h2 class="edge">Chain reaction after a merge</h2>
+
+<h3>Why it happens</h3>
+<p>A merge removes one node from the tree, so its parent loses one child and one key. If that parent falls below the minimum, rule 1 is broken one level up. The fix is the same as for the leaf: borrow or merge. If that fix is a merge, the next parent up loses a child and gets the same check. The problem moves up one level for every merge, like dominos. Leaves are counted by entries. Internal nodes are counted by children, with the same limit of <code>no_of_data / 2</code> (170).</p>
+
+<h3>When it stops</h3>
+<ul>
+<li><strong>The node is still valid.</strong> Nothing more to do.</li>
+<li><strong>A borrow happens.</strong> A borrow moves a child between two neighbours, so the parent's child count does not change. A borrow always ends the chain.</li>
+<li><strong>The root is reached.</strong> The root has no minimum, so the loop stops there. If the root is left with one child, that child becomes the new root and the old root page is released. This repeats while the root has one child.</li>
+</ul>
+<p>The chain can never be longer than the height of the tree.</p>
+
+<h3>The loop</h3>
+<p>Pseudocode, not the exact C. The node being checked is always the one that lost a child, which is the parent of the node that was removed. In a right merge the removed node is the neighbour, so this can be a different parent from the borrower's.</p>
+<pre><code>min_children = no_of_data / 2                       // 170
+node = parent of the removed leaf                   // it lost a child
+
+while node is not the root and children(node) &lt; min_children:
+    first stack = path to node                      // copy of the second stack
+    find the first level above node with a branch on the right
+
+    if there is one:
+        neighbour = leftmost node at node's depth inside that branch
+        if children(neighbour) - 1 &gt;= min_children:
+            move neighbour's first child to the end of node
+            fix representatives
+            break                                   // no parent changed its child count
+        merge neighbour into node
+        remove neighbour from its parent            // termination_child
+        free neighbour's page
+        fix representatives
+        node = parent of neighbour                  // it lost a child
+    else:                                           // edge case 2
+        if node is the first child of its parent:
+            break                                   // no left sibling
+        neighbour = left sibling of node
+        if children(neighbour) - 1 &gt;= min_children:
+            move neighbour's last child to the front of node
+            fix representatives
+            break
+        merge node into neighbour
+        remove node from its parent
+        free node's page
+        fix representatives
+        node = parent of node
+
+while root is not a leaf and root has one child:
+    root = its only child                           // release the old root page</code></pre>
+
+<h3>Finding the neighbour</h3>
+<p>The right neighbour of a node at depth <em>d</em> is not always a sibling. It can sit under a different parent.</p>
+<pre><code>              root
+             /    \
+            A      B        1. go up the stack to the first level with a branch on the right
+           / \    / \       2. step into that branch (B)
+        ...   X  Y   ...    3. walk down children[0] until depth d
+                            X = small node, Y = its right neighbour</code></pre>
+<p>X and Y have different parents (A and B), so the path to Y is not a part of the path to X. That is why the loop keeps a second stack. To find the branch, walk up the first stack while <code>pos[level] + 1 &gt;= num_of_children</code>, which means the node is the last child at that level. The first level where this is false has a branch on the right.</p>
+
+<h3>Two stacks</h3>
+<p>The first stack always belongs to the <strong>borrower</strong> (the node being fixed, X). The second stack always belongs to the <strong>lender</strong> (its neighbour Y). Mixing them up causes wrong writes. After a merge, the node that lost a child is the parent of Y, and that parent is on the lender's path. So each iteration starts by copying the second stack into the first. Then the second stack is rebuilt for the new right neighbour.</p>
+
+<h3>Representatives at each level</h3>
+<p>When two internal nodes merge, the key that joins them is <code>min_key_of(neighbour-&gt;children[0])</code>. Do not take it from the parent. The same value is used as the new key when a child moves across in a borrow. The key between X and Y lives in the lowest ancestor they share, and it is stale after any borrow or merge. So after each step, run the same three passes as in the leaf case (borrower, lender, borrower). Each pass sets every representative on its path to <code>min_key_of</code> the child on its right. The first path runs twice for the same reason as before: the second pass can overwrite a shared parent.</p>
+
+<h3>No right neighbour</h3>
+<p>If no level above has a branch on the right, the node is the last one on its level. The loop then uses the left sibling under the same parent, with the same borrow or merge logic. That is edge case 2. If the node is the first child of its parent, there is no left sibling and the loop stops. One chain can use both directions, as the animation shows.</p>
+
+<h3>Walkthrough</h3>
+<p>Delete 6 from a four-level tree with <code>no_of_data = 4</code>, so every node needs at least 2 entries (leaf) or 2 children (internal). Every node on the path, and every neighbour it could borrow from, is exactly at the minimum. That is the worst case: nobody can lend, so every level merges.</p>
+<ol>
+<li><strong>Leaf level (steps 2 to 5).</strong> Leaf [5] is too small and the right leaf [7 8] cannot lend. They merge into [5 7 8]. The parent is left with one child and no key.</li>
+<li><strong>Level 1 (steps 6 to 8).</strong> That parent is the last child of its own parent, so the loop goes up to the root and into the right branch. It walks down the left edge to the same depth and finds the node holding [9 10] and [11 12]. The two nodes have different parents. They merge. The right branch lost a child, so it is the next node to check. It is left with one child, and root key 9 is now stale. The root key is rebuilt from the tree as 13.</li>
+<li><strong>Level 2 (steps 9 to 11).</strong> The right branch is too small and has no right neighbour, because it is the last child of the root. The loop falls back to the left neighbour and merges into it. The root is left with one child and collapses.</li>
+</ol>
+<p>One delete caused three merges and removed one level from the tree.</p>
+<figure id="f1"><div class="stage"><div class="tree"></div></div><p class="cap"></p><button>Visualise</button>
+<p class="key-note">Thick border: path. Dashed: too small. Double: merging. Struck key: removed or stale. Filled key: new representative.</p></figure>
+
+<h2 class="edge">Left neighbour: the last leaf</h2>
+<p>The last leaf has no next leaf, so it can only use its left neighbour. If the leaf is the root, or it has no left sibling under the same parent, there is nothing to borrow from. Fix the representatives and return.</p>
+<ul>
+<li><strong>Previous leaf can lend:</strong> take its last entry and put it at the front of this leaf.</li>
+<li><strong>Previous leaf cannot lend:</strong> merge this leaf into it, fix the links, remove this leaf from its parent, and free its page.</li>
+</ul>
+<pre><code>int last_one = prev-&gt;num_of_data_pushed - 1;
+
+// make room at the front of this leaf
+for (int x = temp-&gt;num_of_data_pushed; x &gt; 0; x--)
+    temp-&gt;data[x] = temp-&gt;data[x - 1];
+for (int x = temp-&gt;num_of_leaf; x &gt; 0; x--)
+    temp-&gt;primary_key[x] = temp-&gt;primary_key[x - 1];
+
+// take the last entry of the previous leaf
+temp-&gt;data[0] = prev-&gt;data[last_one];
+temp-&gt;primary_key[0] = prev-&gt;primary_key[last_one];
+temp-&gt;num_of_data_pushed++;
+temp-&gt;num_of_leaf++;
+prev-&gt;num_of_data_pushed--;
+prev-&gt;num_of_leaf--;</code></pre>
+<p>This direction is simpler. The leaf that disappears is the last one, so nothing on its right needs an update, and only the first path is used. After the shift, recompute the representatives on the whole path, because the moved key can also be a representative higher up. Internal levels use the same rule in the chain reaction.</p>
+<p>The animation uses the same tree. Delete the last key and every merge goes into the left neighbour.</p>
+<figure id="f2"><div class="stage"><div class="tree"></div></div><p class="cap"></p><button>Visualise</button></figure>
+
+<h2>Mistakes</h2>
+<p><strong>1. One large function.</strong> The first version did everything in one function: finding keys, removing children, finding the minimum key, fixing representatives. Pointers were moved up and down the tree directly, which caused pointer errors. The fix was to split the work. The logic stayed the same.</p>
+<ul>
+<li><code>termination_child</code> removes a child and its key from a parent.</li>
+<li><code>min_key_of</code> finds the smallest key under a node.</li>
+<li><code>the_correct_representative</code> walks the stack and positions and fixes representatives.</li>
+</ul>
+<p><strong>2. Wrong representative.</strong> In insertion, the middle key goes up on a split. The same idea was reused in deletion, and it is wrong. After deletes, the middle key of a node is not the boundary. The representative is also not just the highest key of the left node. It is the smallest key of the right child, so read it from the tree with <code>min_key_of</code>. Never compute it from a guess.</p>
+<p><strong>3. Update order.</strong> Fixing the first path and then the second left some representatives stale. The second pass overwrote a parent that both paths share. The fix is first, second, first.</p>
+<p><strong>4. Stack and index mismatch in insertion.</strong> Insertion crashed with segmentation faults because the stack and the saved indexes did not agree. Extra special-case conditions had been added. The main split logic already handled those cases, so removing the extra conditions removed the crashes.</p>
+
+<h2>Testing</h2>
+<p>The tests check the whole tree after every insert and delete, and compare it with a plain array of the keys that should exist. All of them pass.</p>
+<ul>
+<li><strong>Small nodes.</strong> The tests use <code>no_of_data = 4</code>. With 340 keys per node, 400 keys fit in two levels and the chain reaction never runs. With 4, the tree is tall. The animations use the same size.</li>
+<li><strong>Checks.</strong> All leaves at the same depth, minimum fill, children = keys + 1, sorted keys inside their ranges, a leaf chain equal to the reference, and no leaked nodes.</li>
+<li><strong>Targeted deletes.</strong> Smallest key, largest key, the root's separators, and the first and last key of leaves. These hit representatives and leaf edges, where the edge cases are.</li>
+<li><strong>Exhaustive.</strong> Every delete order of 8 keys (40,320 sequences) and every insert and delete order of 6 keys (518,400 sequences).</li>
+<li><strong>Replay.</strong> Random runs use a seed. A failure prints the seed and the last 60 operations.</li>
+</ul>
+
+<h2>References</h2>
+<ul>
+<li><strong>Source code:</strong> <a href="https://github.com/varadbendale/NitrogenDB/blob/main/src/Storage_engine/b%2Btrees.c">src/Storage_engine/b+trees.c</a></li>
+<li><strong>Test code:</strong> <a href="https://github.com/varadbendale/NitrogenDB/blob/main/tests/Storage_engine/test_bptree_delete.c">tests/Storage_engine/test_bptree_delete.c</a></li>
+</ul>
+</main>
+<script>
+const L=(k,c,h)=>({k,c:null,cls:c||'',h:h||{}}),N=(k,ch,c,h)=>({k,c:ch,cls:c||'',h:h||{}});
+const el=(t,c)=>{const e=document.createElement(t);if(c)e.className=c;return e};
+function build(n,pairs){
+  const s=el('div','box'),nd=el('div','node '+n.cls);
+  if(!n.k.length){const e=el('span','empty');e.textContent='\u00a0';nd.append(e)}
+  n.k.forEach(v=>{const c=el('span','key '+(n.h[v]||''));c.textContent=v;nd.append(c)});
+  s.append(nd);s._n=nd;
+  if(n.c){const kids=el('div','kids');n.c.forEach(ch=>{const k=build(ch,pairs);kids.append(k);pairs.push([nd,k._n])});s.append(kids)}
+  return s;
+}
+function anim(id,F,caps){
+  const fig=document.getElementById(id),t=fig.querySelector('.tree'),cap=fig.querySelector('.cap');
+  let fi=0,timer=null;
+  function draw(){
+    t.innerHTML='';const pairs=[];t.append(build(F[fi],pairs));
+    const NS='http://www.w3.org/2000/svg',svg=document.createElementNS(NS,'svg'),tr=t.getBoundingClientRect();
+    svg.setAttribute('width',t.scrollWidth);svg.setAttribute('height',t.scrollHeight);
+    pairs.forEach(([p,c])=>{
+      const a=p.getBoundingClientRect(),b=c.getBoundingClientRect(),l=document.createElementNS(NS,'path');
+      const x1=a.left+a.width/2-tr.left,y1=a.bottom-tr.top,x2=b.left+b.width/2-tr.left,y2=b.top-tr.top,m=(y1+y2)/2;
+      l.setAttribute('d','M'+x1+' '+y1+'C'+x1+' '+m+' '+x2+' '+m+' '+x2+' '+y2);
+      l.setAttribute('fill','none');l.setAttribute('stroke','currentColor');l.setAttribute('stroke-width','2');svg.append(l);
+    });
+    t.prepend(svg);cap.textContent='Step '+(fi+1)+' of '+F.length+': '+caps[fi];
+  }
+  fig.querySelector('button').onclick=()=>{
+    clearInterval(timer);fi=0;draw();
+    timer=setInterval(()=>{if(fi>=F.length-1){clearInterval(timer);return}fi++;draw()},2200);
+  };
+  addEventListener('resize',draw);draw();
+}
+const base=()=>{
+  const l=[[1,2],[3,4],[5,6],[7,8],[9,10],[11,12],[13,14],[15,16]].map(k=>L(k));
+  const i=[N([3],[l[0],l[1]]),N([7],[l[2],l[3]]),N([11],[l[4],l[5]]),N([15],[l[6],l[7]])];
+  return {l,i,A:N([5],[i[0],i[1]]),B:N([13],[i[2],i[3]])};
+};
+const f1=(()=>{
+  const {l,i,A,B}=base(),l34=L([5,7,8]),i23=N([9,11],[l34,l[4],l[5]]),A2=N([5],[i[0],i23]);
+  return [
+    N([9],[A,B]),
+    N([9],[N([5],[i[0],N([7],[L([5,6],'path',{6:'del'}),l[3]],'path')],'path'),B],'path'),
+    N([9],[N([5],[i[0],N([7],[L([5],'low'),l[3]],'path')],'path'),B],'path'),
+    N([9],[N([5],[i[0],N([7],[L([5],'merge'),L([7,8],'merge')],'path')],'path'),B],'path'),
+    N([9],[N([5],[i[0],N([],[L([5,7,8],'merge')],'low')]),B]),
+    N([9],[N([5],[i[0],N([],[l34],'merge')]),N([13],[N([11],[l[4],l[5]],'merge'),i[3]])]),
+    N([9],[N([5],[i[0],N([9,11],[l34,l[4],l[5]],'merge')]),N([],[i[3]],'low')],'',{9:'stale'}),
+    N([13],[A2,N([],[i[3]],'low')],'',{13:'new'}),
+    N([13],[N([5],[i[0],i23],'merge'),N([],[i[3]],'merge')]),
+    N([],[N([5,13],[i[0],i23,i[3]],'merge')],'low'),
+    N([5,13],[i[0],i23,i[3]])];
+})();
+anim('f1',f1,['A tree with four levels.','Delete 6. Walk down and mark the path.','Leaf [5] is below half full.','The right leaf [7 8] cannot lend, so merge.','Merged into [5 7 8]. The parent is now empty.','The empty parent needs its right neighbour, under a different parent. Merge.','Merged. The next parent is too small, and key 9 is stale.','The representative is rebuilt: 13 replaces 9.','This level is too small too and has no right neighbour. Merge into the left one.','The root is left with one child.','The root collapses. The tree is one level shorter.']);
+const f2=(()=>{
+  const {l,i,A}=base(),l78=L([13,14,15]),i34=N([11,13],[l[4],l[5],l78]);
+  return [
+    N([9],[A,N([13],[i[2],i[3]])]),
+    N([9],[A,N([13],[i[2],N([15],[l[6],L([15,16],'path',{16:'del'})],'path')],'path')],'path'),
+    N([9],[A,N([13],[i[2],N([15],[l[6],L([15],'low')],'path')],'path')],'path'),
+    N([9],[A,N([13],[i[2],N([15],[L([13,14],'merge'),L([15],'merge')],'path')],'path')],'path'),
+    N([9],[A,N([13],[i[2],N([],[L([13,14,15],'merge')],'low')])]),
+    N([9],[A,N([13],[N([11],[l[4],l[5]],'merge'),N([],[l78],'merge')])]),
+    N([9],[A,N([],[N([11,13],[l[4],l[5],l78],'merge')],'low')]),
+    N([9],[N([5],[i[0],i[1]],'merge'),N([],[i34],'merge')]),
+    N([],[N([5,9],[i[0],i[1],i34],'merge')],'low'),
+    N([5,9],[i[0],i[1],i34])];
+})();
+anim('f2',f2,['The same tree.','Delete 16 from the last leaf.','Leaf [15] is below half full.','No right leaf exists, so merge with the left leaf [13 14].','Merged into [13 14 15]. The parent is now empty.','The empty parent merges into its left neighbour.','Merged. The grandparent is too small.','Merge into the left neighbour again.','The root is left with one child.','The root collapses. The tree is one level shorter.']);
+</script></body></html>

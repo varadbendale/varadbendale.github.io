@@ -1,0 +1,1715 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Text Editor Documentation</title>
+
+<style>
+* {
+    box-sizing: border-box;
+}
+
+body {
+    margin: 0;
+    display: flex;
+    height: 100vh;
+    font-family: Georgia, "Times New Roman", serif;
+    color: #222;
+    background: #fff;
+}
+
+/* Sidebar */
+
+nav {
+    width: 290px;
+    min-width: 290px;
+    overflow-y: auto;
+    border-right: 1px solid #ccc;
+    background: #f6f6f6;
+    padding: 12px 0;
+    font: bold 15px Arial, sans-serif;
+}
+
+nav a {
+    display: block;
+    padding: 10px 16px;
+    color: #222;
+    text-decoration: none;
+}
+
+nav a:hover {
+    background: #e6e6e6;
+}
+
+nav a.active {
+    background: #dde8f5;
+}
+
+/* Main content */
+
+main {
+    flex: 1;
+    overflow-y: auto;
+    padding: 28px 44px 80px;
+}
+
+.page {
+    display: none;
+    max-width: 900px;
+}
+
+.page h1 {
+    font: bold 26px Arial, sans-serif;
+    margin: 0 0 28px;
+    padding-bottom: 12px;
+    border-bottom: 1px solid #ddd;
+}
+
+.page h2 {
+    font: bold 21px Arial, sans-serif;
+    margin-top: 36px;
+    margin-bottom: 14px;
+}
+
+.page h3 {
+    font: bold 17px Arial, sans-serif;
+    margin-top: 25px;
+}
+
+.page p {
+    font-size: 16px;
+    line-height: 1.7;
+    margin: 12px 0;
+}
+
+.page ul,
+.page ol {
+    font-size: 16px;
+    line-height: 1.8;
+    padding-left: 28px;
+}
+
+.page li {
+    margin-bottom: 7px;
+}
+
+.page code {
+    font-family: Consolas, monospace;
+    background: #f1f1f1;
+    padding: 2px 5px;
+    border-radius: 3px;
+    font-size: 14px;
+}
+
+.page pre {
+    background: #f5f5f5;
+    border: 1px solid #ddd;
+    padding: 14px;
+    overflow-x: auto;
+    line-height: 1.6;
+    font-size: 14px;
+}
+
+.page section {
+    scroll-margin-top: 25px;
+}
+
+.welcome {
+    color: #777;
+}
+
+.welcome h1 {
+    font: bold 26px Arial, sans-serif;
+    color: #222;
+}
+
+/* Mobile layout */
+
+@media (max-width: 700px) {
+    body {
+        flex-direction: column;
+    }
+
+    nav {
+        width: 100%;
+        min-width: 0;
+        height: auto;
+        flex-shrink: 0;
+        border-right: 0;
+        border-bottom: 1px solid #ccc;
+    }
+
+    main {
+        padding: 18px;
+    }
+}
+
+.sitebar{display:flex;gap:1.25rem;padding:.7rem 16px;background:#fff;border-bottom:1px solid #000;font:.95rem system-ui,sans-serif}
+.sitebar a{color:#000;text-decoration:none;padding:0}
+.sitebar a:hover{text-decoration:underline;background:none}
+body{flex-direction:column}
+.layout{display:flex;flex:1;min-height:0}
+.layout main{min-height:0}
+@media (max-width:700px){.layout{flex-direction:column}}
+</style>
+</head>
+
+<body>
+
+<header class="sitebar"><a href="index.html">Home</a><a href="blog.html">Blog</a><a href="documentation.html">Documentation</a></header>
+<div class="layout">
+<nav>
+    <a href="#raw">Raw Mode</a>
+    <a href="#prerequisites">Prerequisite Functions</a>
+    <a href="#viewer">Text Viewer</a>
+    <a href="#editor">Text Editor</a>
+    <a href="#search">Search</a>
+</nav>
+
+
+<main>
+
+<div id="welcome" class="welcome">
+    <h1>Text Editor Documentation</h1>
+    <p>Select a chapter from the navigation panel on the left to explore the documentation.</p>
+</div>
+
+
+<!-- ===================================================== -->
+<!-- RAW MODE -->
+<!-- ===================================================== -->
+
+<article class="page" id="raw">
+
+<h1>Raw Mode</h1>
+
+<section id="raw-intro">
+<h2>Introduction</h2>
+
+<p>
+Normally, when we type something in a terminal, the terminal waits for certain
+actions, such as pressing Enter, before sending the input to the program.
+This is not suitable for a text editor because we want every key pressed by
+the user to be received immediately.
+</p>
+
+<p>
+To achieve this, we enable something called <b>Raw Mode</b>. It allows the
+program to receive keyboard input directly without waiting for the usual
+terminal behaviour.
+</p>
+</section>
+
+<section id="raw-terminal">
+<h2>Getting the Current Terminal Settings</h2>
+
+<p>
+The first function we use is <code>tcgetattr()</code>. It retrieves the
+current terminal settings and stores them in a structure.
+</p>
+
+<p>
+We keep a copy of these settings because we need to restore the terminal
+to its original state after the text editor finishes running.
+</p>
+
+<p>
+Next, we modify the terminal settings and apply them using
+<code>tcsetattr()</code>.
+</p>
+
+<p>
+The <code>TCSAFLUSH</code> option is used while applying the new settings.
+It ensures that the terminal handles the pending input before applying
+the changes.
+</p>
+
+<p>
+<code>STDIN_FILENO</code> represents the standard input, which is normally
+the keyboard.
+</p>
+</section>
+
+<section id="raw-flags">
+<h2>Terminal Flags</h2>
+
+<p>
+The terminal structure contains different flags that control how input
+and output are handled.
+</p>
+
+<h3>ECHO</h3>
+
+<p>
+Normally, whatever we type appears on the terminal. We disable
+<code>ECHO</code> so that the terminal does not automatically display
+the characters entered by the user.
+</p>
+
+<h3>ICANON</h3>
+
+<p>
+This flag controls canonical input mode. Normally, input is collected
+until the user presses Enter. We disable it so that individual key
+presses can be received immediately.
+</p>
+
+<h3>IXON</h3>
+
+<p>
+This flag controls software flow control. In older terminal systems,
+Ctrl+S and Ctrl+Q were used to stop and resume data transmission.
+We disable this behaviour so that these keys can be handled by our
+text editor.
+</p>
+
+<h3>IEXTEN</h3>
+
+<p>
+This flag controls certain extended input features of the terminal.
+We disable it because some of these features can interfere with the
+keyboard shortcuts used by the editor.
+</p>
+
+<h3>ICRNL</h3>
+
+<p>
+In older terminal systems, Enter and Ctrl+M could produce the same
+input value. We disable this conversion so that the editor can
+handle the required key values separately.
+</p>
+
+<h3>OPOST</h3>
+
+<p>
+This flag controls output post-processing. Normally, the terminal
+may automatically convert newline characters into a combination
+of carriage return and newline.
+</p>
+
+<p>
+We disable it because the editor needs to control these characters
+individually.
+</p>
+
+<h3>c_iflag and c_lflag</h3>
+
+<p>
+<code>c_iflag</code> contains flags related to input processing.
+</p>
+
+<p>
+<code>c_lflag</code> contains flags related to the terminal's local
+behaviour, such as echo and canonical input.
+</p>
+
+<p>
+We use bitwise operations to enable or disable the required flags.
+</p>
+</section>
+
+<section id="raw-timeout">
+<h2>Input Timeouts</h2>
+
+<p>
+Normally, the <code>read()</code> function waits until the user presses
+a key. However, sometimes we may want the program to continue performing
+other operations while waiting for input.
+</p>
+
+<p>
+For this, we use the <code>c_cc</code> settings inside the terminal
+structure.
+</p>
+
+<ul>
+    <li><b>VMIN:</b> Defines the minimum number of bytes required before
+    the read operation returns.</li>
+    <li><b>VTIME:</b> Defines how long the read operation waits for input.
+    Its value is measured in tenths of a second.</li>
+</ul>
+
+<p>
+For example, a VTIME value of 1 represents one tenth of a second.
+</p>
+</section>
+
+<section id="raw-errors">
+<h2>Error Handling</h2>
+
+<p>
+We introduce a function called <code>die()</code> to handle errors.
+It helps us stop the program when an important operation fails.
+</p>
+
+<p>
+The <code>perror()</code> function displays the error information
+associated with the failure.
+</p>
+
+<p>
+Since the text editor continuously performs terminal and input
+operations, it is important to check these operations properly.
+</p>
+
+<p>
+One special case occurs when we use input timeouts. The
+<code>read()</code> function may return an <code>EAGAIN</code> error
+when no input is available within the specified time.
+This should be treated as a normal timeout condition rather than
+a serious program failure.
+</p>
+
+<p>
+We also use <code>atexit()</code> to register a cleanup function.
+When the program exits, the function restores the original terminal
+settings so that the user can use the terminal normally again.
+</p>
+</section>
+
+</article>
+
+
+<!-- ===================================================== -->
+<!-- PREREQUISITE FUNCTIONS -->
+<!-- ===================================================== -->
+
+<article class="page" id="prerequisites">
+
+<h1>Prerequisite Functions</h1>
+
+<section id="pre-ctrl">
+<h2>Control Keys</h2>
+
+<p>
+After setting up Raw Mode, we define the functions required by the
+text editor.
+</p>
+
+<p>
+First, we define a shortcut for handling control keys. Instead of
+writing the ASCII calculation repeatedly, we create a macro using
+the bitwise AND operation with <code>0x1f</code>.
+</p>
+
+<p>
+This allows us to identify control characters easily and makes
+the code cleaner.
+</p>
+
+<h3>Ctrl + Q</h3>
+
+<p>
+We begin by handling Ctrl+Q. This key is used to exit the text editor.
+It provides a simple way for the user to close the program.
+</p>
+</section>
+
+<section id="pre-input">
+<h2>Reading Input</h2>
+
+<p>
+We create a separate function for reading keyboard input.
+This function waits for the user to enter a key and returns
+the received input.
+</p>
+
+<p>
+Earlier, the program could continuously receive zero when no
+character was available. With the updated input function and
+timeout handling, the editor can handle keyboard input more
+appropriately.
+</p>
+</section>
+
+<section id="pre-render">
+<h2>Screen Rendering</h2>
+
+<p>
+There are different ways to display the contents of a text editor.
+</p>
+
+<p>
+One approach is to send all the characters to the terminal and
+allow it to display the complete screen again.
+</p>
+
+<p>
+Another approach is to update only the parts of the screen that
+have actually changed. This avoids unnecessary rendering and
+is more efficient.
+</p>
+
+<p>
+For now, we create the functions required for screen rendering,
+regardless of which rendering approach is used.
+</p>
+</section>
+
+<section id="pre-escape">
+<h2>Escape Sequences</h2>
+
+<p>
+We use terminal escape sequences to control the screen and cursor.
+These commands are based on the VT100 terminal standard.
+</p>
+
+<p>
+An escape sequence usually starts with <code>\x1b</code>, which
+represents the Escape character.
+</p>
+
+<h3>Clearing the Screen</h3>
+
+<pre>\x1b[2J</pre>
+
+<p>
+The <code>2J</code> command clears the entire screen.
+There are also other options for clearing different portions
+of the terminal.
+</p>
+
+<h3>Moving the Cursor to the Beginning</h3>
+
+<pre>\x1b[H</pre>
+
+<p>
+This moves the cursor to the top-left corner of the terminal.
+</p>
+
+<h3>Moving the Cursor to a Specific Position</h3>
+
+<pre>\x1b[8;4H</pre>
+
+<p>
+This moves the cursor to the specified row and column.
+It allows us to position the cursor wherever required.
+</p>
+
+<p>
+Escape sequences can also be used for changing colours,
+clearing lines and controlling cursor visibility.
+</p>
+</section>
+
+<section id="pre-cleanup">
+<h2>Terminal Cleanup</h2>
+
+<p>
+We keep the terminal cleanup operations in a separate function.
+This is important because we do not want the terminal to remain
+in Raw Mode if the program exits unexpectedly.
+</p>
+
+<p>
+By registering the cleanup function using <code>atexit()</code>,
+we can restore the original terminal settings when the program
+finishes.
+</p>
+
+<p>
+We also clear the terminal and restore the cursor so that the
+user does not see unwanted terminal output after exiting.
+</p>
+</section>
+
+<section id="pre-size">
+<h2>Terminal Size</h2>
+
+<p>
+We create a global structure to store the number of rows and
+columns available in the terminal.
+These values are required for displaying the text editor correctly.
+</p>
+
+<p>
+One way to obtain the terminal size is by using
+<code>ioctl()</code>. However, not every terminal environment
+may support this method.
+</p>
+
+<p>
+Therefore, we also maintain a manual method for finding the
+terminal dimensions.
+</p>
+
+<p>
+In this method, we move the cursor far down and to the right.
+Since the cursor cannot move beyond the terminal boundaries,
+we can determine the available dimensions.
+</p>
+
+<h3>Cursor Position Query</h3>
+
+<p>
+We use the following escape sequence to request the current
+cursor position:
+</p>
+
+<pre>\x1b[6n</pre>
+
+<p>
+The terminal returns the position in a format similar to:
+</p>
+
+<pre>\x1b[20;20R</pre>
+
+<p>
+We use <code>sscanf()</code> to extract the row and column
+numbers from this response.
+</p>
+</section>
+
+<section id="pre-buffer">
+<h2>Dynamic Output Buffer</h2>
+
+<p>
+Instead of calling the <code>write()</code> function repeatedly
+for every small piece of terminal output, we create a dynamic
+buffer.
+</p>
+
+<p>
+This buffer stores the output temporarily. We can add text,
+escape sequences and cursor positions to it before sending
+everything to the terminal.
+</p>
+
+<p>
+The buffer keeps track of three important things:
+</p>
+
+<ul>
+    <li>The pointer to the allocated memory.</li>
+    <li>The current size of the stored data.</li>
+    <li>The amount of memory currently allocated.</li>
+</ul>
+
+<p>
+Initially, the buffer is empty. Whenever we append new data,
+we use <code>realloc()</code> to increase its memory if required.
+</p>
+
+<p>
+We then use <code>memcpy()</code> to copy the new data into
+the buffer and update its size.
+</p>
+
+<p>
+A separate free function releases the allocated memory when
+the buffer is no longer required.
+</p>
+</section>
+
+<section id="pre-cursor">
+<h2>Cursor Movement and Screen Optimisation</h2>
+
+<p>
+We hide the cursor while updating the screen and show it again
+after the rendering process is complete.
+This helps reduce cursor flickering on slower systems.
+</p>
+
+<p>
+Instead of clearing the entire screen every time, we can clear
+individual lines before updating them. This avoids unnecessary
+screen operations.
+</p>
+
+<p>
+We also display a welcome message. The <code>snprintf()</code>
+function is used to prepare the message inside a buffer.
+</p>
+
+<p>
+Before displaying it, we check whether the message fits within
+the available terminal width. If it is too long, we shorten it
+so that it does not exceed the allocated space.
+</p>
+</section>
+
+<section id="pre-keys">
+<h2>Special Keys</h2>
+
+<p>
+We add cursor row and column attributes to the main editor
+structure. These values track the current cursor position.
+</p>
+
+<p>
+The editor starts counting positions from zero, whereas the
+terminal starts counting from one. Therefore, we add one when
+converting the editor coordinates into terminal coordinates.
+</p>
+
+<h3>Arrow Keys</h3>
+
+<p>
+We define special values for the four arrow keys:
+</p>
+
+<ul>
+    <li>Arrow Left</li>
+    <li>Arrow Right</li>
+    <li>Arrow Up</li>
+    <li>Arrow Down</li>
+</ul>
+
+<p>
+These values are kept separate from normal ASCII characters
+so that there is no conflict between them.
+</p>
+
+<p>
+Arrow keys are received through escape sequences. For example:
+</p>
+
+<pre>
+\x1b[A    Up
+\x1b[B    Down
+\x1b[C    Right
+\x1b[D    Left
+</pre>
+
+<p>
+We read the escape sequence and identify the key pressed.
+Then we update the cursor coordinates accordingly.
+</p>
+
+<h3>Page Up and Page Down</h3>
+
+<p>
+These keys are used to move the cursor by an entire screen
+page instead of moving it one row at a time.
+</p>
+
+<h3>Home and End</h3>
+
+<ul>
+    <li><b>Home:</b> Moves the cursor to the beginning of the line.</li>
+    <li><b>End:</b> Moves the cursor to the end of the line.</li>
+</ul>
+
+<p>
+We also use <code>snprintf()</code> to prepare the cursor
+position escape sequence before sending it to the terminal.
+</p>
+</section>
+
+</article>
+
+
+<!-- ===================================================== -->
+<!-- TEXT VIEWER -->
+<!-- ===================================================== -->
+
+<article class="page" id="viewer">
+
+<h1>Text Viewer</h1>
+
+<section id="viewer-structure">
+<h2>Row Structure</h2>
+
+<p>
+The text viewer is responsible for displaying existing text
+and opening files that already contain data.
+</p>
+
+<p>
+First, we create a structure to store the information related
+to each line of text.
+</p>
+
+<p>
+We use <code>typedef</code> to give the structure a simpler name.
+This avoids writing the <code>struct</code> keyword repeatedly.
+</p>
+
+<p>
+The structure stores the text itself and the length of that
+text. The main editor structure also keeps track of the total
+number of rows.
+</p>
+</section>
+
+<section id="viewer-file">
+<h2>Opening a File</h2>
+
+<p>
+To open an existing file, we use the file-opening functions
+provided by C.
+</p>
+
+<p>
+The file is opened in reading mode, and we use
+<code>getline()</code> to read its contents line by line.
+</p>
+
+<p>
+The <code>getline()</code> function reads a complete line
+and also provides its length.
+</p>
+
+<p>
+While reading, a line may contain newline characters such
+as <code>\n</code> or <code>\r</code>. We remove these
+characters because they are not required as part of the
+actual line content.
+</p>
+
+<p>
+After reading the file, we release the temporary memory
+used by <code>getline()</code>.
+</p>
+
+<h3>Passing the Filename</h3>
+
+<p>
+We use command-line arguments to pass the filename to the
+program.
+</p>
+
+<pre>
+./txt varad.txt
+</pre>
+
+<p>
+Here, <code>argc</code> stores the number of arguments,
+and <code>argv</code> stores the actual arguments.
+</p>
+
+<p>
+The first argument is the program name, while the second
+argument is the filename we want to open.
+</p>
+</section>
+
+<section id="viewer-memory">
+<h2>Memory Allocation</h2>
+
+<p>
+Whenever we store a line, we allocate memory according to
+its length.
+</p>
+
+<p>
+We allocate <code>len + 1</code> bytes instead of just
+<code>len</code> because C strings require an additional
+null terminator.
+</p>
+
+<pre>
+malloc(len + 1);
+</pre>
+
+<p>
+The null terminator <code>\0</code> indicates where the
+string ends.
+</p>
+
+<p>
+We use <code>memcpy()</code> to copy the line into the
+allocated memory and then update the row count in the
+main editor structure.
+</p>
+</section>
+
+<section id="viewer-rows">
+<h2>Handling Multiple Rows</h2>
+
+<p>
+A file can contain multiple lines, so we store the row
+structures inside an array.
+</p>
+
+<p>
+As new lines are read, we increase the memory allocated
+for this array using <code>realloc()</code>.
+</p>
+
+<p>
+The size of the array depends on the number of rows
+currently stored.
+</p>
+
+<p>
+This allows the editor to handle files with different
+numbers of lines without needing to decide the complete
+array size in advance.
+</p>
+</section>
+
+<section id="viewer-scroll">
+<h2>Vertical Scrolling</h2>
+
+<p>
+When a file is very large, we cannot display every line
+on the terminal at the same time.
+</p>
+
+<p>
+To handle this, we maintain an attribute called
+<code>row_offset</code>.
+</p>
+
+<p>
+It represents the first row currently visible on the
+screen.
+</p>
+
+<p>
+For example, if the cursor is on line 520 and the screen
+starts displaying content from line 500, the row offset
+is 500.
+</p>
+
+<p>
+Initially, the offset is zero because the editor starts
+at the beginning of the file.
+</p>
+
+<p>
+Whenever the cursor moves outside the visible screen,
+we update the offset so that the cursor remains visible.
+</p>
+
+<p>
+During rendering, we calculate the actual row to display
+using:
+</p>
+
+<pre>
+int correct_row = i + edit.row_offset;
+</pre>
+
+<p>
+This allows the editor to display only the required
+portion of the file.
+</p>
+
+<p>
+We clear the screen line by line and then add the
+contents of the corresponding rows to the output buffer.
+</p>
+</section>
+
+<section id="viewer-horizontal">
+<h2>Horizontal Scrolling</h2>
+
+<p>
+Sometimes a line contains more characters than the
+terminal can display.
+We handle this using another attribute called
+<code>col_offset</code>.
+</p>
+
+<p>
+It stores the first character position currently visible
+on the screen.
+</p>
+
+<p>
+Earlier, we displayed the complete line using:
+</p>
+
+<pre>
+edit.ri[correct_row].data
+</pre>
+
+<p>
+With horizontal scrolling, we start displaying the
+line from the required position:
+</p>
+
+<pre>
+&amp;edit.ri[correct_row].data[edit.col_offset]
+</pre>
+
+<p>
+This allows us to display only the portion of the line
+that fits within the terminal.
+</p>
+
+<p>
+We also handle boundary conditions to ensure that
+the calculated display length does not become negative.
+</p>
+
+<p>
+Horizontal scrolling is restricted so that the cursor
+does not move unnecessarily far beyond the actual
+content of the line.
+</p>
+</section>
+
+<section id="viewer-cursor">
+<h2>Cursor Movement</h2>
+
+<p>
+The cursor must remain within the available text and
+should be displayed correctly while scrolling.
+</p>
+
+<h3>Left and Right</h3>
+
+<p>
+The left and right arrow keys move the cursor between
+characters. When the cursor reaches the beginning of
+a line, moving left may take it to the end of the
+previous line.
+</p>
+
+<h3>Up and Down</h3>
+
+<p>
+The up and down arrow keys move the cursor between
+different rows.
+</p>
+
+<p>
+One important case occurs when the destination line
+is shorter than the current line. The cursor must be
+adjusted so that it does not point beyond the end of
+the shorter line.
+</p>
+
+<h3>Home and End</h3>
+
+<ul>
+    <li><b>Home:</b> Moves the cursor to the beginning
+    of the current line.</li>
+    <li><b>End:</b> Moves the cursor to the end of the
+    current line.</li>
+</ul>
+
+<p>
+Before using End, we also make sure that the cursor
+remains visible within the screen.
+</p>
+
+<h3>Page Up and Page Down</h3>
+
+<p>
+These keys move the cursor by one complete screen page.
+The movement must follow the available rows and the
+current screen boundaries.
+</p>
+</section>
+
+<section id="viewer-tabs">
+<h2>Tab Rendering</h2>
+
+<p>
+Different operating systems and terminals may display
+tab characters differently.
+This can create problems with cursor positions and
+the visual representation of text.
+</p>
+
+<p>
+To avoid this, we create a separate rendered version
+of every line.
+</p>
+
+<p>
+The original data continues to contain the actual
+tab character, while the rendered version replaces
+tabs with the required number of spaces.
+</p>
+
+<h3>Calculating Rendered Size</h3>
+
+<p>
+The rendered size is calculated using:
+</p>
+
+<pre>
+original_size + (tabs * (tab_spaces - 1))
+</pre>
+
+<p>
+A tab character already occupies one byte in the
+original line. Therefore, we only add the extra
+spaces required to display it correctly.
+</p>
+
+<h3>Rendered Cursor Position</h3>
+
+<p>
+The original cursor position and rendered cursor
+position may be different because tabs occupy
+multiple display columns.
+</p>
+
+<p>
+Therefore, we maintain a separate rendered cursor
+position and create a function to convert normal
+columns into rendered columns.
+</p>
+
+<p>
+When calculating the spaces required for a tab,
+we use:
+</p>
+
+<pre>
+(tab_spaces - 1) - (num % tab_spaces)
+</pre>
+
+<p>
+This makes sure that tabs follow the required
+tab-stop positions.
+</p>
+</section>
+
+<section id="viewer-status">
+<h2>Status Bar</h2>
+
+<p>
+We reserve the last line of the terminal for displaying
+the editor's status information.
+</p>
+
+<p>
+This line can show details such as the filename,
+number of lines and current cursor position.
+</p>
+
+<p>
+To make the status bar visually different, we use
+the escape sequence:
+</p>
+
+<pre>
+\x1b[7m
+</pre>
+
+<p>
+This enables inverted colours.
+We also use:
+</p>
+
+<pre>
+\x1b[m
+</pre>
+
+<p>
+This resets the colour formatting so that the
+remaining terminal output is displayed normally.
+</p>
+
+<p>
+We also add spaces when necessary so that the
+inverted background covers the complete status line.
+</p>
+</section>
+
+<section id="viewer-message">
+<h2>Message Bar</h2>
+
+<p>
+Apart from the status bar, we reserve another line
+for displaying messages and shortcuts.
+</p>
+
+<p>
+For example, it can display messages such as
+Ctrl+Q for exiting the editor or information about
+a successful save operation.
+</p>
+
+<h3>Formatting Messages</h3>
+
+<p>
+We use variable argument handling through
+<code>va_list</code> and <code>va_arg()</code>.
+This allows a function to receive a variable number
+of arguments.
+</p>
+
+<p>
+For example, instead of manually preparing every
+part of a message, we can use a format string:
+</p>
+
+<pre>
+"Saved %d lines"
+</pre>
+
+<p>
+The function reads the format string, copies normal
+characters and replaces format specifiers with
+their corresponding values.
+</p>
+
+<p>
+We also use <code>time(NULL)</code> to track when
+a message was displayed.
+A message remains visible for five seconds and
+is then removed.
+</p>
+</section>
+
+</article>
+
+
+<!-- ===================================================== -->
+<!-- TEXT EDITOR -->
+<!-- ===================================================== -->
+
+<article class="page" id="editor">
+
+<h1>Text Editor</h1>
+
+<section id="editor-insert">
+<h2>Inserting Characters</h2>
+
+<p>
+After completing the text viewer, we move towards
+editing the contents of the file.
+</p>
+
+<p>
+The first operation we implement is inserting
+characters into a line.
+</p>
+
+<p>
+When a key is pressed, we receive its ASCII value
+and determine the current row and column where the
+character needs to be inserted.
+</p>
+
+<p>
+Since the line becomes larger after inserting a
+character, we first increase its allocated memory
+using <code>realloc()</code>.
+</p>
+
+<p>
+We then move the existing characters one position
+forward and insert the new character at the
+required position.
+</p>
+
+<p>
+We also update the null terminator because the
+string has become longer.
+</p>
+
+<p>
+Some keys, such as Ctrl+L, Backspace and Escape,
+need special handling instead of being inserted
+as normal characters.
+</p>
+</section>
+
+<section id="editor-save">
+<h2>Saving a File</h2>
+
+<p>
+After editing the contents, we need to store the
+updated text inside a file.
+</p>
+
+<p>
+First, we calculate the total size required to
+store all the rows.
+We then allocate a dynamic buffer according to
+that size.
+</p>
+
+<p>
+Next, we copy every row into the buffer one by one.
+We also add a newline character between rows so
+that the original line structure is maintained.
+</p>
+
+<p>
+Once the complete content is prepared, we write
+the buffer into the file.
+</p>
+
+<h3>Opening and Truncating the File</h3>
+
+<p>
+If the filename is already available, we open
+that file for writing.
+</p>
+
+<p>
+We use <code>ftruncate()</code> to adjust the
+file size to the required length.
+This removes any unused data remaining at the
+end of the old file.
+</p>
+
+<p>
+This is useful because the updated content may
+be shorter than the original file.
+</p>
+
+<h3>Creating a New File</h3>
+
+<p>
+If a new file needs to be created, we use the
+file creation option and provide the required
+permissions.
+</p>
+
+<pre>
+0644
+</pre>
+
+<p>
+This permission setting provides read and write
+access to the owner and read access to other users.
+</p>
+</section>
+
+<section id="editor-changes">
+<h2>Tracking Changes</h2>
+
+<p>
+We need to know whether the user has modified
+the file since the last save.
+</p>
+
+<p>
+For this, we maintain a variable that tracks
+whether any changes have been made.
+</p>
+
+<p>
+Whenever the user inserts or deletes characters,
+or performs another editing operation, this
+variable is updated.
+</p>
+
+<p>
+This is especially important when the user tries
+to exit using Ctrl+Q.
+</p>
+
+<p>
+If there are unsaved changes, the editor displays
+a warning instead of immediately closing.
+The user can press Ctrl+Q again to exit without
+saving the changes.
+</p>
+</section>
+
+<section id="editor-backspace">
+<h2>Backspace</h2>
+
+<p>
+Backspace is used to remove the character before
+the current cursor position.
+</p>
+
+<p>
+When the cursor is somewhere inside a line, we
+shift the remaining characters one position
+backward and reduce the line length.
+</p>
+
+<h3>Joining Two Lines</h3>
+
+<p>
+A special case occurs when the cursor is already
+at the beginning of a line.
+Pressing Backspace should join the current line
+with the previous line.
+</p>
+
+<p>
+For this operation, we:
+</p>
+
+<ol>
+    <li>Free the memory allocated for the current line
+    where required.</li>
+    <li>Increase the size of the previous line.</li>
+    <li>Copy the current line's content into the
+    previous line.</li>
+    <li>Update the row count.</li>
+    <li>Move the remaining row structures one
+    position upward using <code>memmove()</code>.</li>
+</ol>
+
+<p>
+This allows the two lines to become one continuous
+line of text.
+</p>
+</section>
+
+<section id="editor-enter">
+<h2>Enter Key</h2>
+
+<p>
+When the user presses Enter, we need to create
+a new line.
+</p>
+
+<p>
+If the cursor is at the beginning of a line,
+the complete existing line is moved to the next
+row.
+</p>
+
+<p>
+If the cursor is somewhere in the middle of a line,
+we split the current line into two parts.
+</p>
+
+<p>
+The characters before the cursor remain in the
+current row, while the characters after the cursor
+are moved into the newly created row.
+</p>
+
+<p>
+We also shift the remaining row structures to
+make space for the new line.
+</p>
+</section>
+
+<section id="editor-saveas">
+<h2>Save As</h2>
+
+<p>
+Sometimes the editor may not have a filename
+because the user started with a new file.
+In this situation, we need to ask the user for
+a filename before saving.
+</p>
+
+<p>
+We create a separate input buffer to collect
+the filename entered by the user.
+</p>
+
+<p>
+Whenever a new character is entered, it is
+appended to the buffer.
+</p>
+
+<p>
+If the allocated memory is not sufficient,
+we increase its size, usually by doubling the
+current capacity, using <code>realloc()</code>.
+</p>
+
+<p>
+We always maintain the null terminator at
+the end of the filename.
+When the user deletes a character, we reduce
+the length and update the terminator.
+</p>
+
+<h3>Completing or Cancelling</h3>
+
+<ul>
+    <li><b>Enter:</b> Accepts the filename and
+    continues with the save operation.</li>
+    <li><b>Escape:</b> Cancels the Save As operation
+    without accepting the filename.</li>
+</ul>
+
+<p>
+The filename input is displayed using the
+message bar at the bottom of the editor.
+</p>
+</section>
+
+</article>
+
+
+<!-- ===================================================== -->
+<!-- SEARCH -->
+<!-- ===================================================== -->
+
+<article class="page" id="search">
+
+<h1>Search</h1>
+
+<section id="search-intro">
+<h2>Introduction</h2>
+
+<p>
+The search feature allows the user to find specific
+words or characters inside the file.
+</p>
+
+<p>
+First, we take the search query from the user.
+We reuse the input function that was already
+created for taking other user input, such as
+the filename during the Save As operation.
+</p>
+
+<p>
+The main difference is that instead of saving
+the input as a filename, we pass it to the
+function responsible for searching the text.
+</p>
+
+<p>
+This search function can be called whenever
+the query changes, allowing the editor to
+search continuously while the user types.
+</p>
+</section>
+
+<section id="search-match">
+<h2>Finding Text</h2>
+
+<p>
+To search for a word inside a line, we use
+the <code>strstr()</code> function.
+</p>
+
+<pre>
+char *found = strstr(row->render, ques);
+</pre>
+
+<p>
+Here:
+</p>
+
+<ul>
+    <li><code>row-&gt;render</code> contains the
+    rendered version of the current line.</li>
+    <li><code>ques</code> contains the search
+    query entered by the user.</li>
+    <li><code>found</code> points to the location
+    where the query is found.</li>
+</ul>
+
+<p>
+If the query is not present in the line,
+<code>strstr()</code> returns NULL.
+</p>
+
+<p>
+We iterate through the rows of the file and
+check each line until we find a matching result.
+</p>
+</section>
+
+<section id="search-cursor">
+<h2>Finding the Cursor Position</h2>
+
+<p>
+Once we find a matching word, we need to move
+the cursor to that location.
+</p>
+
+<p>
+We calculate the position using pointer subtraction:
+</p>
+
+<pre>
+found - row->render
+</pre>
+
+<p>
+The <code>found</code> pointer represents the
+address where the matching text begins.
+By subtracting the starting address of the
+rendered line, we get the column position.
+</p>
+
+<p>
+However, there is one important detail.
+The search is performed on the rendered line,
+where tabs have already been converted into
+spaces.
+</p>
+
+<p>
+The editor's normal cursor position is based
+on the original text.
+Therefore, we create another function that
+converts the rendered column position into
+the normal text column position.
+</p>
+
+<p>
+After calculating the correct position,
+we update the cursor and adjust the row offset
+so that the matching text becomes visible
+on the screen.
+</p>
+</section>
+
+<section id="search-restore">
+<h2>Restoring the Previous Position</h2>
+
+<p>
+The user may decide to cancel the search
+by pressing Escape.
+</p>
+
+<p>
+In that situation, we do not want the cursor
+to remain at the last search result.
+</p>
+
+<p>
+Therefore, before starting the search,
+we store the important information about
+the current cursor position and screen offset.
+</p>
+
+<p>
+If Escape is pressed, we restore these
+saved values and return the editor to its
+previous state.
+</p>
+
+<p>
+If the user presses Enter, the search input
+is completed and the editor continues with
+the selected result.
+</p>
+</section>
+
+<section id="search-direction">
+<h2>Search Direction</h2>
+
+<p>
+A file may contain the same word multiple
+times. Therefore, we need a way to move
+between different matching results.
+</p>
+
+<p>
+For this, we maintain two important values:
+</p>
+
+<ul>
+    <li><b>Last Find:</b> Stores information
+    about the previous matching result.</li>
+    <li><b>Direction:</b> Determines whether
+    the next search should move forward or
+    backward.</li>
+</ul>
+
+<p>
+We use the following values for direction:
+</p>
+
+<pre>
+ 1  = Forward search
+-1  = Backward search
+</pre>
+
+<p>
+Based on the selected direction, we continue
+searching from the previous result instead
+of always starting from the beginning.
+</p>
+</section>
+
+<section id="search-wrap">
+<h2>Handling Multiple Matches</h2>
+
+<p>
+After finding one result, we update the
+last-found position.
+This allows the next search to continue
+from that location.
+</p>
+
+<p>
+If the user searches forward, the editor
+looks for the next matching word.
+If the user searches backward, it looks
+for the previous matching word.
+</p>
+
+<p>
+When the search reaches the end of the
+available rows, it can continue again
+from the beginning.
+Similarly, backward searching can continue
+from the end when it reaches the beginning.
+</p>
+
+<p>
+This makes it possible to move through
+all matching results without manually
+restarting the search.
+</p>
+</section>
+
+</article>
+
+</main>
+</div>
+
+
+<script>
+const pages = document.querySelectorAll(".page");
+const welcome = document.getElementById("welcome");
+const links = document.querySelectorAll("nav a");
+
+function showPage() {
+    const hash = window.location.hash.substring(1);
+
+    if (!hash) {
+        pages.forEach(page => page.style.display = "none");
+        welcome.style.display = "block";
+        links.forEach(link => link.classList.remove("active"));
+        return;
+    }
+
+    let selectedPage = null;
+
+    pages.forEach(page => {
+        if (page.id === hash || page.querySelector("#" + CSS.escape(hash))) {
+            selectedPage = page;
+        }
+    });
+
+    if (!selectedPage) {
+        welcome.style.display = "block";
+        pages.forEach(page => page.style.display = "none");
+        return;
+    }
+
+    welcome.style.display = "none";
+
+    pages.forEach(page => {
+        page.style.display = page === selectedPage ? "block" : "none";
+    });
+
+    links.forEach(link => {
+        link.classList.toggle(
+            "active",
+            link.getAttribute("href") === "#" + selectedPage.id
+        );
+    });
+
+    const target = document.getElementById(hash);
+
+    if (target && target !== selectedPage) {
+        setTimeout(() => {
+            target.scrollIntoView({
+                behavior: "smooth",
+                block: "start"
+            });
+        }, 30);
+    } else {
+        document.querySelector("main").scrollTop = 0;
+    }
+}
+
+window.addEventListener("hashchange", showPage);
+window.addEventListener("DOMContentLoaded", showPage);
+</script>
+
+</body>
+</html>
