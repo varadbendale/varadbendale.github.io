@@ -1,0 +1,390 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Scalable Transaction Systems: Raft, Shards, 2PC and Spanner | Varad Bendale</title>
+<meta name="description" content="How a payment system stays reliable and scalable: Raft, shards, two-phase commit, and how Spanner fixes the read gap with TrueTime.">
+<meta property="og:type" content="article">
+<meta property="og:title" content="Scalable Transaction Systems: Raft, Shards, 2PC and Spanner">
+<meta property="og:description" content="How a payment system stays reliable and scalable, and how Spanner fixes the read gap with TrueTime.">
+<style>
+*{box-sizing:border-box}
+html{background:#fff}
+body{margin:0;background:#fff;color:#000;font:18px/1.7 Georgia,"Times New Roman",serif}
+main{max-width:700px;margin:0 auto;padding:32px 22px 96px}
+nav{display:flex;gap:1.25rem;padding:.7rem 0;margin:0 0 2rem;border-bottom:1px solid #000;font-family:system-ui,sans-serif;font-size:.95rem}
+nav a{text-decoration:none}nav a:hover{text-decoration:underline}
+h1{font-size:2.4rem;line-height:1.15;margin:0 0 .4em;letter-spacing:-.01em}
+h2{font-size:1.5rem;line-height:1.25;margin:2.6em 0 .6em;padding-top:.9em;border-top:1px solid #000}
+h2.edge{border-top:3px solid #000}
+p,ul,ol{margin:0 0 1.1em}li{margin-bottom:.4em}
+a{color:#000;text-decoration:underline;text-underline-offset:3px}a:hover{background:#000;color:#fff}
+#views{font:15px system-ui,sans-serif;margin:0 0 1em}
+iframe.d{display:block;width:100%;border:0;margin:1.8em 0;height:640px}
+</style></head><body><main>
+<nav><a href="index.html">Home</a><a href="blog.html">Blog</a><a href="documentation.html">Documentation</a></nav>
+
+<h1>Scalable Transaction Systems</h1>
+<p id="views" hidden></p>
+<p>Our wallets went from being in pockets to online .  Two things which are needed in the systems to be useful in online transactions  are scalability and reliability . Huge Finance tech ecosystems are formed and engineering behind it are really wonderful .  I was fascinated with those engineering and with having huge huge interest in database internals I gave it a shot learnt about it and here is the summary about it .</p>
+<p>Lets start up with the rafts see multiple of individual machines are there which have the information about the accounts of user or have the transactions logs and lets suppose for some anonymous reasons it crashes the whole payment system crashes and any other transactions or activities come to hold so here rafts come in useful .</p>
+<p>Multiple servers form a group and make one of the server its leader now the leader have the reponsibility that each of the servers gets all the transactions logs of any activity which is requested to be done . The whole group is expected to be running as one machine . the flow goes like the leader gets the information about the action which needs to be taken . the leader makes the logs of it and then sends it to the group members , the group members receive it , update their logs and then sends the confirmation to the leader and when majority of the members gives the confirmation back to the leader only then the leader tells the user that the action is been executed .  If any of the member crashes in between the main leader contains all the logs so the crashed server when recovered can cover up all of the data which is missed from the logs and then cope up and move forward . Also after one point of time the logs are too much to handle and consumes a lot of space and power so snapshots are taken after one threshold of the logs , and when any crashed member needs those logs the leader just provides the snapshot which is used for recovery .  And what if the leader itself crashes a new leader needs to be elected and the new leader is elected on the basis of the which member is have most of the logs and is up to date in short . But raft has a limit too. Every write goes through the one leader, so that one server decides how much the whole group can handle. Adding more servers doesn't help, they just hold the same copies of the data. So raft gives reliability, not scalability.</p>
+<p>the shards are made up in here of the overall data maybe lets assume the ids containing from the 1 million to 2 million are only considered so this is one shard a proper raft is made up just for this one and they are only responsible for the transactions which are going to happen in this shard . This is where the scalability actually comes from. Every shard has its own raft group, its own leader and its own logs, so transfers in different shards run in parallel. Just as an illustration, if one shard handles around 1000 transfers per second, then 100 shards can handle around 100,000, and when the load grows we just add more shards.</p>
+<iframe class="d" title="Architecture diagram" scrolling="no" srcdoc="<!DOCTYPE html>
+<html lang=&quot;en&quot;>
+<head>
+<meta charset=&quot;utf-8&quot;>
+<meta name=&quot;viewport&quot; content=&quot;width=device-width, initial-scale=1&quot;>
+<title>Architecture</title>
+<style>
+  html, body { margin: 0; background: #fff; }
+  body { display: flex; justify-content: center; padding: 20px 12px; font-family: &quot;Helvetica Neue&quot;, Helvetica, Arial, sans-serif; }
+  svg { width: 100%; max-width: 920px; height: auto; display: block; }
+  text { fill: #000; font-family: inherit; font-size: 14px; text-anchor: middle; }
+  .n { fill: #fff; stroke: #000; stroke-width: 2; }
+  .l { stroke-width: 4; }
+  .z { fill: none; stroke: #000; stroke-width: 1.5; stroke-dasharray: 6 5; }
+  .tt { fill: none; stroke: #000; stroke-width: 3; }
+  .e { stroke: #000; stroke-width: 1.5; fill: none; }
+  .r { stroke: #000; stroke-width: 1.2; stroke-dasharray: 3 4; fill: none; }
+  .zt { text-anchor: start; font-weight: 700; font-size: 13px; }
+  .ttl { text-anchor: start; font-weight: 700; font-size: 16px; }
+  .p { fill: #000; }
+</style>
+</head>
+<body>
+<svg viewBox=&quot;0 0 900 610&quot; role=&quot;img&quot; aria-label=&quot;Architecture diagram&quot;>
+
+  <!-- TrueTime boundary around the whole system -->
+  <rect class=&quot;tt&quot; x=&quot;160&quot; y=&quot;20&quot; width=&quot;720&quot; height=&quot;565&quot; rx=&quot;16&quot;/>
+  <circle cx=&quot;190&quot; cy=&quot;42&quot; r=&quot;10&quot; fill=&quot;#fff&quot; stroke=&quot;#000&quot; stroke-width=&quot;2&quot;/>
+  <line x1=&quot;190&quot; y1=&quot;42&quot; x2=&quot;190&quot; y2=&quot;35&quot; stroke=&quot;#000&quot; stroke-width=&quot;2&quot; stroke-linecap=&quot;round&quot;>
+    <animateTransform attributeName=&quot;transform&quot; type=&quot;rotate&quot; from=&quot;0 190 42&quot; to=&quot;360 190 42&quot; dur=&quot;6s&quot; repeatCount=&quot;indefinite&quot;/>
+  </line>
+  <line x1=&quot;190&quot; y1=&quot;42&quot; x2=&quot;195&quot; y2=&quot;42&quot; stroke=&quot;#000&quot; stroke-width=&quot;2&quot; stroke-linecap=&quot;round&quot;/>
+  <text class=&quot;ttl&quot; x=&quot;208&quot; y=&quot;48&quot;>TrueTime</text>
+
+  <!-- edges -->
+  <path class=&quot;e&quot; d=&quot;M130 85 H460&quot;/>
+  <path class=&quot;e&quot; d=&quot;M520 110 L295 265&quot;/>
+  <path class=&quot;e&quot; d=&quot;M520 110 V265&quot;/>
+  <path class=&quot;e&quot; d=&quot;M520 110 L745 265&quot;/>
+  <path class=&quot;r&quot; d=&quot;M520 500 L295 420&quot;/>
+  <path class=&quot;r&quot; d=&quot;M520 500 V420&quot;/>
+  <path class=&quot;r&quot; d=&quot;M520 500 L745 420&quot;/>
+
+  <!-- client and coordinator -->
+  <rect class=&quot;n&quot; x=&quot;20&quot; y=&quot;60&quot; width=&quot;110&quot; height=&quot;50&quot; rx=&quot;6&quot;/><text x=&quot;75&quot; y=&quot;90&quot;>Client</text>
+  <rect class=&quot;n&quot; x=&quot;460&quot; y=&quot;60&quot; width=&quot;120&quot; height=&quot;50&quot; rx=&quot;6&quot;/><text x=&quot;520&quot; y=&quot;90&quot;>Coordinator</text>
+
+  <!-- shard A -->
+  <rect class=&quot;z&quot; x=&quot;190&quot; y=&quot;230&quot; width=&quot;210&quot; height=&quot;190&quot; rx=&quot;10&quot;/><text class=&quot;zt&quot; x=&quot;204&quot; y=&quot;252&quot;>Shard A</text>
+  <path class=&quot;e&quot; d=&quot;M295 305 L243 350&quot;/><path class=&quot;e&quot; d=&quot;M295 305 L347 350&quot;/>
+  <rect class=&quot;n l&quot; x=&quot;250&quot; y=&quot;265&quot; width=&quot;90&quot; height=&quot;40&quot; rx=&quot;6&quot;/><text x=&quot;295&quot; y=&quot;290&quot;>Leader</text>
+  <rect class=&quot;n&quot; x=&quot;205&quot; y=&quot;350&quot; width=&quot;76&quot; height=&quot;40&quot; rx=&quot;6&quot;/><text x=&quot;243&quot; y=&quot;375&quot;>Follower</text>
+  <rect class=&quot;n&quot; x=&quot;309&quot; y=&quot;350&quot; width=&quot;76&quot; height=&quot;40&quot; rx=&quot;6&quot;/><text x=&quot;347&quot; y=&quot;375&quot;>Follower</text>
+
+  <!-- shard B -->
+  <rect class=&quot;z&quot; x=&quot;415&quot; y=&quot;230&quot; width=&quot;210&quot; height=&quot;190&quot; rx=&quot;10&quot;/><text class=&quot;zt&quot; x=&quot;429&quot; y=&quot;252&quot;>Shard B</text>
+  <path class=&quot;e&quot; d=&quot;M520 305 L468 350&quot;/><path class=&quot;e&quot; d=&quot;M520 305 L572 350&quot;/>
+  <rect class=&quot;n l&quot; x=&quot;475&quot; y=&quot;265&quot; width=&quot;90&quot; height=&quot;40&quot; rx=&quot;6&quot;/><text x=&quot;520&quot; y=&quot;290&quot;>Leader</text>
+  <rect class=&quot;n&quot; x=&quot;430&quot; y=&quot;350&quot; width=&quot;76&quot; height=&quot;40&quot; rx=&quot;6&quot;/><text x=&quot;468&quot; y=&quot;375&quot;>Follower</text>
+  <rect class=&quot;n&quot; x=&quot;534&quot; y=&quot;350&quot; width=&quot;76&quot; height=&quot;40&quot; rx=&quot;6&quot;/><text x=&quot;572&quot; y=&quot;375&quot;>Follower</text>
+
+  <!-- shard C -->
+  <rect class=&quot;z&quot; x=&quot;640&quot; y=&quot;230&quot; width=&quot;210&quot; height=&quot;190&quot; rx=&quot;10&quot;/><text class=&quot;zt&quot; x=&quot;654&quot; y=&quot;252&quot;>Shard C</text>
+  <path class=&quot;e&quot; d=&quot;M745 305 L693 350&quot;/><path class=&quot;e&quot; d=&quot;M745 305 L797 350&quot;/>
+  <rect class=&quot;n l&quot; x=&quot;700&quot; y=&quot;265&quot; width=&quot;90&quot; height=&quot;40&quot; rx=&quot;6&quot;/><text x=&quot;745&quot; y=&quot;290&quot;>Leader</text>
+  <rect class=&quot;n&quot; x=&quot;655&quot; y=&quot;350&quot; width=&quot;76&quot; height=&quot;40&quot; rx=&quot;6&quot;/><text x=&quot;693&quot; y=&quot;375&quot;>Follower</text>
+  <rect class=&quot;n&quot; x=&quot;759&quot; y=&quot;350&quot; width=&quot;76&quot; height=&quot;40&quot; rx=&quot;6&quot;/><text x=&quot;797&quot; y=&quot;375&quot;>Follower</text>
+
+  <!-- reader -->
+  <rect class=&quot;n&quot; x=&quot;460&quot; y=&quot;500&quot; width=&quot;120&quot; height=&quot;50&quot; rx=&quot;6&quot;/><text x=&quot;520&quot; y=&quot;530&quot;>Reader</text>
+
+  <!-- moving dots: round trips -->
+  <g class=&quot;p&quot;>
+    <circle r=&quot;5&quot;><animateMotion dur=&quot;3s&quot; repeatCount=&quot;indefinite&quot; path=&quot;M130 85 H460&quot; keyPoints=&quot;0;1;0&quot; keyTimes=&quot;0;.5;1&quot; calcMode=&quot;linear&quot;/></circle>
+    <circle r=&quot;5&quot;><animateMotion dur=&quot;3s&quot; begin=&quot;.5s&quot; repeatCount=&quot;indefinite&quot; path=&quot;M520 110 L295 265&quot; keyPoints=&quot;0;1;0&quot; keyTimes=&quot;0;.5;1&quot; calcMode=&quot;linear&quot;/></circle>
+    <circle r=&quot;5&quot;><animateMotion dur=&quot;3s&quot; begin=&quot;.5s&quot; repeatCount=&quot;indefinite&quot; path=&quot;M520 110 V265&quot; keyPoints=&quot;0;1;0&quot; keyTimes=&quot;0;.5;1&quot; calcMode=&quot;linear&quot;/></circle>
+    <circle r=&quot;5&quot;><animateMotion dur=&quot;3s&quot; begin=&quot;.5s&quot; repeatCount=&quot;indefinite&quot; path=&quot;M520 110 L745 265&quot; keyPoints=&quot;0;1;0&quot; keyTimes=&quot;0;.5;1&quot; calcMode=&quot;linear&quot;/></circle>
+    <circle r=&quot;5&quot;><animateMotion dur=&quot;3s&quot; begin=&quot;1.3s&quot; repeatCount=&quot;indefinite&quot; path=&quot;M295 305 L243 350&quot; keyPoints=&quot;0;1;0&quot; keyTimes=&quot;0;.5;1&quot; calcMode=&quot;linear&quot;/></circle>
+    <circle r=&quot;5&quot;><animateMotion dur=&quot;3s&quot; begin=&quot;1.3s&quot; repeatCount=&quot;indefinite&quot; path=&quot;M295 305 L347 350&quot; keyPoints=&quot;0;1;0&quot; keyTimes=&quot;0;.5;1&quot; calcMode=&quot;linear&quot;/></circle>
+    <circle r=&quot;5&quot;><animateMotion dur=&quot;3s&quot; begin=&quot;1.3s&quot; repeatCount=&quot;indefinite&quot; path=&quot;M520 305 L468 350&quot; keyPoints=&quot;0;1;0&quot; keyTimes=&quot;0;.5;1&quot; calcMode=&quot;linear&quot;/></circle>
+    <circle r=&quot;5&quot;><animateMotion dur=&quot;3s&quot; begin=&quot;1.3s&quot; repeatCount=&quot;indefinite&quot; path=&quot;M520 305 L572 350&quot; keyPoints=&quot;0;1;0&quot; keyTimes=&quot;0;.5;1&quot; calcMode=&quot;linear&quot;/></circle>
+    <circle r=&quot;5&quot;><animateMotion dur=&quot;3s&quot; begin=&quot;1.3s&quot; repeatCount=&quot;indefinite&quot; path=&quot;M745 305 L693 350&quot; keyPoints=&quot;0;1;0&quot; keyTimes=&quot;0;.5;1&quot; calcMode=&quot;linear&quot;/></circle>
+    <circle r=&quot;5&quot;><animateMotion dur=&quot;3s&quot; begin=&quot;1.3s&quot; repeatCount=&quot;indefinite&quot; path=&quot;M745 305 L797 350&quot; keyPoints=&quot;0;1;0&quot; keyTimes=&quot;0;.5;1&quot; calcMode=&quot;linear&quot;/></circle>
+  </g>
+  <g fill=&quot;#fff&quot; stroke=&quot;#000&quot; stroke-width=&quot;2&quot;>
+    <circle r=&quot;5&quot;><animateMotion dur=&quot;3s&quot; begin=&quot;2s&quot; repeatCount=&quot;indefinite&quot; path=&quot;M520 500 L295 420&quot; keyPoints=&quot;0;1;0&quot; keyTimes=&quot;0;.5;1&quot; calcMode=&quot;linear&quot;/></circle>
+    <circle r=&quot;5&quot;><animateMotion dur=&quot;3s&quot; begin=&quot;2s&quot; repeatCount=&quot;indefinite&quot; path=&quot;M520 500 V420&quot; keyPoints=&quot;0;1;0&quot; keyTimes=&quot;0;.5;1&quot; calcMode=&quot;linear&quot;/></circle>
+    <circle r=&quot;5&quot;><animateMotion dur=&quot;3s&quot; begin=&quot;2s&quot; repeatCount=&quot;indefinite&quot; path=&quot;M520 500 L745 420&quot; keyPoints=&quot;0;1;0&quot; keyTimes=&quot;0;.5;1&quot; calcMode=&quot;linear&quot;/></circle>
+  </g>
+</svg>
+</body>
+</html>
+"></iframe>
+<p>So the transfer of money is happening in one shard then only raft system is responsible for the whole process the whole transaction logs the whole systems is reliable and the data is safe here but lets assume the transaction is taking in between in two accounts which are in the two different shards , for example first account id is suppose 10 ( which comes in shard A ) and another ones is 10 million ( which is handled by shard B ) so now here there is a big possibility that the actions may not be completed fully if any side of the shard crashes in between the whole thing breaks there for the protocol is created specifically for this thing known as 2pc .</p>
+<p>2PC ( 2 phase commit )</p>
+<p>Here shards which are involved are first asked the descion  ( these descions are based on like if the accounts are lock free or does the accounts have enough amount for transfer ) that if they can make the transaction possible or not , by a coordinator . Those decisions are stored in the logs so that even if any of the shard gets crashed they can just access the descion they made and give it to the coordinator , once the coordinator gets the confirmation from both ends they just gives the permission to commit the transaction and make the supposed changes to the accounts which are involved</p>
+<p>So 2PC is responsible for making sure a transaction between two shards either commits on both or on none. Say account A is in shard A and account B is in shard B, and the system crashes in the middle of a transfer. Without 2PC, A could be debited while B never gets the money, and the data integrity is breached. 2PC solves exactly this. But there is another problem that 2PC doesn't touch, and that is the reading part. Even when nothing crashes, a user who reads the balances at the wrong moment can see wrong info.</p>
+<p>Lets take an example. Suppose account A has 500 dollars and account B has 0, and A wants to transfer 100 dollars to B. The system first checks that A has enough balance, locks both accounts so no other action can touch them, and both shards vote yes. Now the coordinator tells both shards to commit. But the commit message doesn't land on both shards at the exact same instant. Shard A receives it first and applies the debit, so A becomes 500 - 100 = 400, while shard B is still about to receive its message and its balance remains 0. If a user reads both balances in that tiny gap, they see A = 400 and B = 0, so the 100 dollars has just disappeared and the user gets wrong data. Nothing crashed here, 2PC did its job perfectly, but it only guarantees that both shards commit, not that a reader sees them at the same moment. To solve this problem Spanner is used.</p>
+<iframe class="d" title="Read gap timeline" scrolling="no" srcdoc="<!DOCTYPE html>
+<html lang=&quot;en&quot;>
+<head>
+<meta charset=&quot;utf-8&quot;>
+<meta name=&quot;viewport&quot; content=&quot;width=device-width, initial-scale=1&quot;>
+<title>The read gap</title>
+<style>
+  html, body { margin: 0; background: #fff; color: #000; }
+  body { font-family: &quot;Helvetica Neue&quot;, Helvetica, Arial, sans-serif; display: flex; justify-content: center; padding: 20px 12px; }
+  .wrap { width: 100%; max-width: 900px; }
+  svg { width: 100%; height: auto; display: block; }
+  text { fill: #000; font-family: inherit; }
+  .lane { fill: #fff; stroke: #000; stroke-width: 2; }
+  .big { font-size: 22px; font-weight: 700; text-anchor: middle; }
+  .lbl { font-size: 15px; font-weight: 700; text-anchor: end; }
+  .sm { font-size: 13px; text-anchor: middle; }
+  .controls { display: flex; gap: 14px; align-items: center; margin: 6px 0 14px 100px; }
+  button { font: inherit; font-size: 14px; background: #fff; color: #000; border: 2px solid #000; border-radius: 6px; padding: 6px 16px; cursor: pointer; }
+  input[type=range] { flex: 1; accent-color: #000; }
+  .cards { display: flex; gap: 12px; }
+  .card { flex: 1; border: 2px solid #000; border-radius: 8px; padding: 12px 8px; text-align: center; }
+  .card .k { font-size: 14px; }
+  .card .v { font-size: 34px; font-weight: 700; line-height: 1.2; }
+  .card.bad { background: #000; color: #fff; }
+  #status { text-align: center; font-size: 18px; font-weight: 700; margin-top: 14px; min-height: 26px; }
+</style>
+</head>
+<body>
+<div class=&quot;wrap&quot;>
+<svg viewBox=&quot;0 0 900 320&quot; role=&quot;img&quot; aria-label=&quot;Timeline of two shards applying a transfer at different moments, with a reader line sweeping across&quot;>
+  <defs>
+    <pattern id=&quot;h&quot; width=&quot;7&quot; height=&quot;7&quot; patternUnits=&quot;userSpaceOnUse&quot; patternTransform=&quot;rotate(45)&quot;>
+      <line x1=&quot;0&quot; y1=&quot;0&quot; x2=&quot;0&quot; y2=&quot;7&quot; stroke=&quot;#000&quot; stroke-width=&quot;1&quot; opacity=&quot;.35&quot;/>
+    </pattern>
+  </defs>
+
+  <!-- gap highlight -->
+  <rect x=&quot;366&quot; y=&quot;90&quot; width=&quot;190&quot; height=&quot;180&quot; fill=&quot;url(#h)&quot; stroke=&quot;#000&quot; stroke-width=&quot;1.5&quot; stroke-dasharray=&quot;6 5&quot;/>
+
+  <!-- lane A -->
+  <text class=&quot;lbl&quot; x=&quot;88&quot; y=&quot;143&quot;>Shard A</text>
+  <rect class=&quot;lane&quot; x=&quot;100&quot; y=&quot;110&quot; width=&quot;266&quot; height=&quot;50&quot;/>
+  <rect class=&quot;lane&quot; x=&quot;366&quot; y=&quot;110&quot; width=&quot;494&quot; height=&quot;50&quot;/>
+  <text class=&quot;big&quot; x=&quot;233&quot; y=&quot;143&quot;>500</text>
+  <text class=&quot;big&quot; x=&quot;613&quot; y=&quot;143&quot;>400</text>
+  <text class=&quot;sm&quot; x=&quot;366&quot; y=&quot;100&quot;>commit reaches A</text>
+
+  <!-- lane B -->
+  <text class=&quot;lbl&quot; x=&quot;88&quot; y=&quot;233&quot;>Shard B</text>
+  <rect class=&quot;lane&quot; x=&quot;100&quot; y=&quot;200&quot; width=&quot;456&quot; height=&quot;50&quot;/>
+  <rect class=&quot;lane&quot; x=&quot;556&quot; y=&quot;200&quot; width=&quot;304&quot; height=&quot;50&quot;/>
+  <text class=&quot;big&quot; x=&quot;328&quot; y=&quot;233&quot;>0</text>
+  <text class=&quot;big&quot; x=&quot;708&quot; y=&quot;233&quot;>100</text>
+  <text class=&quot;sm&quot; x=&quot;556&quot; y=&quot;274&quot; >commit reaches B</text>
+
+  <!-- axis -->
+  <path d=&quot;M100 300 H860 M850 294 L860 300 L850 306&quot; stroke=&quot;#000&quot; stroke-width=&quot;2&quot; fill=&quot;none&quot;/>
+  <text class=&quot;sm&quot; x=&quot;880&quot; y=&quot;305&quot; style=&quot;text-anchor:end;font-weight:700&quot;></text>
+
+  <!-- reader -->
+  <g id=&quot;reader&quot;>
+    <line id=&quot;rl&quot; x1=&quot;0&quot; x2=&quot;0&quot; y1=&quot;62&quot; y2=&quot;282&quot; stroke=&quot;#000&quot; stroke-width=&quot;4&quot;/>
+    <rect id=&quot;rt&quot; x=&quot;-34&quot; y=&quot;36&quot; width=&quot;68&quot; height=&quot;26&quot; rx=&quot;5&quot; fill=&quot;#000&quot;/>
+    <text id=&quot;rtt&quot; x=&quot;0&quot; y=&quot;54&quot; fill=&quot;#fff&quot; style=&quot;fill:#fff;font-size:14px;font-weight:700;text-anchor:middle&quot;>Reader</text>
+    <circle id=&quot;da&quot; cx=&quot;0&quot; cy=&quot;135&quot; r=&quot;7&quot; fill=&quot;#fff&quot; stroke=&quot;#000&quot; stroke-width=&quot;3&quot;/>
+    <circle id=&quot;db&quot; cx=&quot;0&quot; cy=&quot;225&quot; r=&quot;7&quot; fill=&quot;#fff&quot; stroke=&quot;#000&quot; stroke-width=&quot;3&quot;/>
+  </g>
+</svg>
+
+<div class=&quot;controls&quot;>
+  <button id=&quot;btn&quot; type=&quot;button&quot;>Pause</button>
+  <input id=&quot;sl&quot; type=&quot;range&quot; min=&quot;0&quot; max=&quot;100&quot; step=&quot;0.1&quot; value=&quot;0&quot; aria-label=&quot;Reader time&quot;>
+</div>
+
+<div class=&quot;cards&quot;>
+  <div class=&quot;card&quot;><div class=&quot;k&quot;>Shard A</div><div class=&quot;v&quot; id=&quot;va&quot;>500</div></div>
+  <div class=&quot;card&quot;><div class=&quot;k&quot;>Shard B</div><div class=&quot;v&quot; id=&quot;vb&quot;>0</div></div>
+  <div class=&quot;card&quot; id=&quot;ct&quot;><div class=&quot;k&quot;>Total the reader sees</div><div class=&quot;v&quot; id=&quot;vt&quot;>500</div></div>
+</div>
+<div id=&quot;status&quot;></div>
+</div>
+
+<script>
+  var X = function (t) { return 100 + t * 7.6; };
+  var sl = document.getElementById('sl'), btn = document.getElementById('btn');
+  var playing = !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  var t = 0, last = null, hold = 0;
+  function set(v) {
+    t = v;
+    var x = X(v);
+    document.getElementById('rl').setAttribute('x1', x); document.getElementById('rl').setAttribute('x2', x);
+    document.getElementById('rt').setAttribute('x', x - 34);
+    document.getElementById('rtt').setAttribute('x', x);
+    document.getElementById('da').setAttribute('cx', x);
+    document.getElementById('db').setAttribute('cx', x);
+    var a = v >= 35 ? 400 : 500, b = v >= 60 ? 100 : 0, tot = a + b;
+    document.getElementById('va').textContent = a;
+    document.getElementById('vb').textContent = b;
+    document.getElementById('vt').textContent = tot;
+    var bad = tot !== 500;
+    document.getElementById('ct').className = 'card' + (bad ? ' bad' : '');
+    document.getElementById('status').textContent = bad ? '$100 has vanished' : '';
+    sl.value = v;
+  }
+  function frame(ts) {
+    if (last === null) last = ts;
+    var dt = ts - last; last = ts;
+    if (playing) {
+      if (hold > 0) { hold -= dt; if (hold <= 0) set(0); }
+      else {
+        var n = t + dt * 0.0105;
+        if (n >= 100) { set(100); hold = 1400; } else set(n);
+      }
+    }
+    requestAnimationFrame(frame);
+  }
+  sl.addEventListener('input', function () { playing = false; btn.textContent = 'Play'; set(parseFloat(sl.value)); });
+  btn.addEventListener('click', function () { playing = !playing; btn.textContent = playing ? 'Pause' : 'Play'; if (playing &amp;&amp; t >= 100) set(0); });
+  btn.textContent = playing ? 'Pause' : 'Play';
+  set(0);
+  requestAnimationFrame(frame);
+</script>
+</body>
+</html>
+"></iframe>
+<p>So the most basic solution which came in my mind was to put one more raft on top of all the rafts, so every transaction and every read goes through it and gets arranged in the right order. There is a research paper on this called Calvin, and some devs tried implementing it, but it didn't really take off. The reason is simple, it becomes a bottleneck. Everything has to pass through this one layer and get ordered first, and with thousands of groups that was just too slow to scale. It is a real approach with a different tradeoff, but spanner scaled much better.</p>
+<p>Coming onto spanner, the other approach which comes in mind is timestamps. Every write is stored with a timestamp and the old versions are kept too .  So when a reader comes, we pick a timestamp and give the data as it was at that time. The reader sees either everything before the transfer or everything after it, never the middle, and no locks are needed for reading. But this only works if the timestamps can be trusted, and the clocks of machines drift because of hardware problems. (I also wondered how clocks sync across timezones, how stupid of me, computers use universal time.) If one machine says 10:00:00.000 and another says 10:00:00.002, the order of transactions can go wrong and the read can be wrong again.</p>
+<p>The solution is TrueTime. Instead of one exact time, it gives a range, and the real time is always somewhere inside it, so the uncertainty is known and kept small. Now when a transaction commits, it picks a commit timestamp and then waits until that time has surely passed, based on the upper limit of the range. This is called commit-wait. Only after that the commit becomes visible. So if transaction 2 starts after transaction 1 finished, it always gets a bigger timestamp. This guarantee is called external consistency, the order of transactions matches the real order in time.</p>
+<iframe class="d" title="TrueTime and commit-wait" scrolling="no" srcdoc="<!DOCTYPE html>
+<html lang=&quot;en&quot;>
+<head>
+<meta charset=&quot;utf-8&quot;>
+<meta name=&quot;viewport&quot; content=&quot;width=device-width, initial-scale=1&quot;>
+<title>TrueTime and commit-wait</title>
+<style>
+  html, body { margin: 0; background: #fff; color: #000; }
+  body { font-family: &quot;Helvetica Neue&quot;, Helvetica, Arial, sans-serif; display: flex; flex-direction: column; align-items: center; padding: 20px 12px; }
+  svg { width: 100%; max-width: 900px; height: auto; display: block; }
+  text { fill: #000; font-family: inherit; font-size: 13px; text-anchor: middle; }
+  .lbl { text-anchor: start; font-weight: 700; font-size: 14px; }
+  button { margin-top: 12px; font: inherit; font-size: 14px; background: #fff; color: #000; border: 2px solid #000; border-radius: 6px; padding: 6px 18px; cursor: pointer; }
+</style>
+</head>
+<body>
+<svg viewBox=&quot;0 0 760 350&quot; role=&quot;img&quot; aria-label=&quot;TrueTime range sliding forward in time; each transaction waits until its commit timestamp has surely passed, then becomes visible&quot;>
+  <defs>
+    <pattern id=&quot;h&quot; width=&quot;7&quot; height=&quot;7&quot; patternUnits=&quot;userSpaceOnUse&quot; patternTransform=&quot;rotate(45)&quot;>
+      <line x1=&quot;0&quot; y1=&quot;0&quot; x2=&quot;0&quot; y2=&quot;7&quot; stroke=&quot;#000&quot; stroke-width=&quot;1.5&quot;/>
+    </pattern>
+  </defs>
+
+  <!-- lane labels -->
+  <text class=&quot;lbl&quot; x=&quot;10&quot; y=&quot;75&quot;>TrueTime</text>
+  <text class=&quot;lbl&quot; x=&quot;10&quot; y=&quot;170&quot;>Transaction 1</text>
+  <text class=&quot;lbl&quot; x=&quot;10&quot; y=&quot;250&quot;>Transaction 2</text>
+
+  <!-- axis -->
+  <path d=&quot;M120 318 H740 M730 312 L740 318 L730 324&quot; stroke=&quot;#000&quot; stroke-width=&quot;2&quot; fill=&quot;none&quot;/>
+  <text x=&quot;725&quot; y=&quot;340&quot; style=&quot;text-anchor:end;font-weight:700&quot;>time</text>
+
+  <!-- TrueTime range -->
+  <rect id=&quot;rng&quot; y=&quot;52&quot; height=&quot;36&quot; fill=&quot;#fff&quot; stroke=&quot;#000&quot; stroke-width=&quot;3&quot;/>
+  <circle id=&quot;dot&quot; cy=&quot;70&quot; r=&quot;6&quot; fill=&quot;#000&quot;/>
+  <text id=&quot;te&quot; y=&quot;108&quot;>earliest</text>
+  <text id=&quot;tl&quot; y=&quot;108&quot;>latest</text>
+
+  <!-- transaction 1 -->
+  <g id=&quot;t1&quot;>
+    <line class=&quot;ts&quot; y1=&quot;132&quot; y2=&quot;188&quot; stroke=&quot;#000&quot; stroke-width=&quot;2&quot; stroke-dasharray=&quot;5 4&quot;/>
+    <text class=&quot;tsl&quot; y=&quot;126&quot;>commit timestamp</text>
+    <rect class=&quot;wb&quot; y=&quot;150&quot; height=&quot;30&quot; fill=&quot;url(#h)&quot; stroke=&quot;#000&quot; stroke-width=&quot;2&quot;/>
+    <text class=&quot;wt&quot; y=&quot;204&quot;>commit-wait</text>
+    <rect class=&quot;vb&quot; y=&quot;150&quot; width=&quot;78&quot; height=&quot;30&quot; fill=&quot;#000&quot;/>
+    <text class=&quot;vt&quot; y=&quot;170&quot; style=&quot;fill:#fff;font-weight:700&quot;>visible</text>
+  </g>
+
+  <!-- transaction 2 -->
+  <g id=&quot;t2&quot;>
+    <line class=&quot;ts&quot; y1=&quot;212&quot; y2=&quot;268&quot; stroke=&quot;#000&quot; stroke-width=&quot;2&quot; stroke-dasharray=&quot;5 4&quot;/>
+    <text class=&quot;tsl&quot; y=&quot;206&quot;>commit timestamp</text>
+    <rect class=&quot;wb&quot; y=&quot;230&quot; height=&quot;30&quot; fill=&quot;url(#h)&quot; stroke=&quot;#000&quot; stroke-width=&quot;2&quot;/>
+    <text class=&quot;wt&quot; y=&quot;284&quot;>commit-wait</text>
+    <rect class=&quot;vb&quot; y=&quot;230&quot; width=&quot;78&quot; height=&quot;30&quot; fill=&quot;#000&quot;/>
+    <text class=&quot;vt&quot; y=&quot;250&quot; style=&quot;fill:#fff;font-weight:700&quot;>visible</text>
+  </g>
+</svg>
+<button id=&quot;btn&quot; type=&quot;button&quot;>Pause</button>
+
+<script>
+  var EPS = 70, START = 190, END = 640;
+  var txns = [
+    { g: document.getElementById('t1'), xs: 190 },
+    { g: document.getElementById('t2'), xs: 400 }
+  ];
+  function q(g, c) { return g.querySelector('.' + c); }
+  function show(el, on) { el.style.display = on ? '' : 'none'; }
+  var real = START, last = null, hold = 0;
+  var playing = !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  var btn = document.getElementById('btn');
+
+  function set(r) {
+    real = r;
+    var rng = document.getElementById('rng');
+    rng.setAttribute('x', r - EPS); rng.setAttribute('width', 2 * EPS);
+    document.getElementById('dot').setAttribute('cx', r);
+    document.getElementById('te').setAttribute('x', r - EPS);
+    document.getElementById('tl').setAttribute('x', r + EPS);
+    txns.forEach(function (t) {
+      var s = t.xs + EPS, vis = t.xs + 2 * EPS, g = t.g;
+      var started = r >= t.xs, done = r >= vis;
+      show(q(g, 'ts'), started); show(q(g, 'tsl'), started);
+      q(g, 'ts').setAttribute('x1', s); q(g, 'ts').setAttribute('x2', s);
+      q(g, 'tsl').setAttribute('x', s);
+      var wb = q(g, 'wb');
+      show(wb, started);
+      wb.setAttribute('x', t.xs);
+      wb.setAttribute('width', Math.max(0, Math.min(r, vis) - t.xs));
+      var wt = q(g, 'wt');
+      show(wt, started &amp;&amp; !done);
+      wt.setAttribute('x', t.xs + Math.max(0, Math.min(r, vis) - t.xs) / 2);
+      var vb = q(g, 'vb'), vt = q(g, 'vt');
+      show(vb, done); show(vt, done);
+      vb.setAttribute('x', vis); vt.setAttribute('x', vis + 39);
+    });
+  }
+  function frame(ts) {
+    if (last === null) last = ts;
+    var dt = ts - last; last = ts;
+    if (playing) {
+      if (hold > 0) { hold -= dt; if (hold <= 0) set(START); }
+      else {
+        var n = real + dt * 0.05;
+        if (n >= END) { set(END); hold = 1800; } else set(n);
+      }
+    }
+    requestAnimationFrame(frame);
+  }
+  btn.addEventListener('click', function () { playing = !playing; btn.textContent = playing ? 'Pause' : 'Play'; });
+  btn.textContent = playing ? 'Pause' : 'Play';
+  set(START);
+  requestAnimationFrame(frame);
+</script>
+</body>
+</html>
+"></iframe>
+<p>And what makes it scalable is that any group can read directly from any other group at a timestamp, no single layer in between, so thousands of groups work in parallel.And what makes it scalable is three things. Reads need no locks, since they just read at a timestamp, so heavy reading doesn't slow down the transfers. There is no single layer in between like Calvin, so adding more groups adds more capacity. And commit-wait costs only a few milliseconds per write, a small fixed price which doesn't grow with the number of shards. It is not free though, cross-shard writes still pay for 2pc plus commit-wait, so they stay slower than single-shard ones.</p>
+<p>So yeah, that's the process I've been studying for the past few days. A few more papers and systems are next on my list: TAPIR, and a case study of the TigerBeetle database. If you found this useful, feel free to share it, and if you spot anything wrong in the blog or have suggestions, please do tell me.</p>
+</main>
+<script>
+const CFG={goat:''};
+document.querySelectorAll('iframe.d').forEach(f=>{
+  const fit=()=>{try{f.style.height='0px';const d=f.contentDocument;f.style.height=Math.max(d.documentElement.scrollHeight,d.body.scrollHeight)+'px'}catch(e){f.style.height='640px'}};
+  f.addEventListener('load',()=>{fit();setTimeout(fit,300)});addEventListener('resize',fit);
+});
+if(CFG.goat){
+  const s=document.createElement('script');s.async=true;s.src='//gc.zgo.at/count.js';
+  s.setAttribute('data-goatcounter','https://'+CFG.goat+'.goatcounter.com/count');document.head.append(s);
+  fetch('https://'+CFG.goat+'.goatcounter.com/counter/'+encodeURIComponent(location.pathname)+'.json')
+    .then(r=>r.json()).then(d=>{const v=document.getElementById('views');v.textContent=d.count+' views';v.hidden=false}).catch(()=>{});
+}
+</script></body></html>
